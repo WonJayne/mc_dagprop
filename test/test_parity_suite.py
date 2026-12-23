@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 import pytest
 
-from mc_dagprop import (
+from mc_dagprop._legacy import (
     Activity,
     AnalyticContext,
     DagContext,

@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 
-from mc_dagprop import Activity, DagContext, Event, EventTimestamp, GenericDelayGenerator, MonteCarloPropagator
+from mc_dagprop._legacy import Activity, DagContext, Event, EventTimestamp, GenericDelayGenerator, MonteCarloPropagator
 
 
 def _single_activity_context(*, duration: float = 1.0, activity_type: int = 1) -> DagContext:

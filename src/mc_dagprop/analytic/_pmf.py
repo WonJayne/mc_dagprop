@@ -8,6 +8,7 @@ from typing import cast
 import numpy as np
 import numpy.typing as npt
 
+from mc_dagprop._mass import from_binary
 from mc_dagprop.types import ProbabilityMass, Second
 
 type FloatArray = npt.NDArray[np.float64]
@@ -56,6 +57,9 @@ class DiscretePMF:
 
     @staticmethod
     def _canonical_arrays(values: FloatArray, probabilities: FloatArray) -> tuple[FloatArray, FloatArray]:
+        # Generated grids are already sorted and have no near-duplicates.
+        if np.all(np.diff(values) > 1e-12):
+            return values, probabilities
         order = np.argsort(values, kind="stable")
         sorted_values = values[order]
         sorted_probabilities = probabilities[order]
@@ -166,7 +170,7 @@ class DiscretePMF:
     def _require_compatible_grid(self, other: DiscretePMF, operation: str) -> None:
         """Require another PMF to use this PMF's grid."""
         if self.step != other.step:
-            raise ValueError(f"cannot {operation} PMFs with different grid steps: " f"{self.step} and {other.step}")
+            raise ValueError(f"cannot {operation} PMFs with different grid steps: {self.step} and {other.step}")
 
     def _require_finite_support_sum(self, other_value: float, operation: str) -> None:
         """Reject support arithmetic that exceeds finite floating-point time."""
@@ -175,11 +179,26 @@ class DiscretePMF:
         if not math.isfinite(lower) or not math.isfinite(upper):
             raise OverflowError(f"PMF support overflow during {operation}")
 
+    def _subnormal_product(self, other: DiscretePMF, *, maximum: bool) -> DiscretePMF | None:
+        """Propagate the conditional shape before spending the surviving binary64 quanta."""
+        left, right = self.total_mass, other.total_mass
+        target = left * right
+        if not 0 < target < np.finfo(np.float64).tiny:
+            return None
+        a = self._from_canonical(self.values, self.probabilities / left, self.step, False)
+        b = self._from_canonical(other.values, other.probabilities / right, self.step, False)
+        shape = a.maximum(b) if maximum else a.convolve(b)
+        quantum = math.ulp(0.0)
+        counts = from_binary(map(float, shape.probabilities), int(target / quantum))
+        return self._from_canonical(shape.values, np.asarray(counts, dtype=np.float64) * quantum, self.step, True)
+
     def convolve(self, other: DiscretePMF) -> DiscretePMF:
         """Convolve two PMFs using stable arithmetic and exact sparse support."""
         self._require_compatible_grid(other, "convolve")
         self._require_finite_support_sum(float(cast(np.float64, other.values[0])), "convolution")
         self._require_finite_support_sum(float(cast(np.float64, other.values[-1])), "convolution")
+        if (scaled := self._subnormal_product(other, maximum=False)) is not None:
+            return scaled
         self_contiguous = (
             np.allclose(np.diff(self.values), self.step, rtol=0.0, atol=1e-9) if len(self.values) > 1 else True
         )
@@ -231,6 +250,8 @@ class DiscretePMF:
     def maximum(self, other: DiscretePMF) -> DiscretePMF:
         """Return PMF of ``max(X, Y)`` with stable cumulative arithmetic."""
         self._require_compatible_grid(other, "take the maximum of")
+        if (scaled := self._subnormal_product(other, maximum=True)) is not None:
+            return scaled
         support = np.union1d(self.values, other.values)
 
         def cdf_on_support(pmf: DiscretePMF) -> npt.NDArray[np.longdouble]:
@@ -241,9 +262,15 @@ class DiscretePMF:
             result[present] = cumulative[indices[present]]
             return result
 
-        maximum_cdf = cdf_on_support(self) * cdf_on_support(other)
-        probabilities = np.diff(np.concatenate((np.array([0.0], dtype=np.longdouble), maximum_cdf)))
-        probabilities = np.maximum(probabilities, np.longdouble(0.0))
+        # Count ties only on the left. Differencing CDF products erases
+        # representable upper-tail bins when both cumulative values round to one.
+        left = cdf_on_support(self)
+        right = cdf_on_support(other)
+        probabilities = np.zeros(len(support), dtype=np.longdouble)
+        i = np.searchsorted(support, self.values)
+        j = np.searchsorted(support, other.values)
+        probabilities[i] = self.probabilities * right[i]
+        probabilities[j] += other.probabilities * np.concatenate(([np.longdouble(0)], left[:-1]))[j]
         return self._from_operation(
             support, probabilities, self.step, self._expected_mass(float(self.total_mass), float(other.total_mass))
         )

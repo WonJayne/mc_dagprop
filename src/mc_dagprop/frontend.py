@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum, unique
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from mc_dagprop.analytic import (
     AnalyticActivity,
@@ -287,14 +287,6 @@ class DelayFamilyRegistry:
 def validate_propagation_context(context: PropagationContext | DagContext) -> None:
     """Validate the complete shared DAG and public timestamp contract."""
     events = tuple(context.events)
-    activities = dict(context.activities)
-    precedence_list: tuple[tuple[int, tuple[tuple[int, int], ...]], ...] = tuple(
-        (target, tuple(predecessors)) for target, predecessors in context.precedence_list
-    )
-    event_count = len(events)
-    if event_count == 0:
-        raise ValueError("propagation context must contain at least one event")
-
     seen_event_ids: set[str] = set()
     for index, event in enumerate(events):
         if event.event_id in seen_event_ids:
@@ -313,6 +305,26 @@ def validate_propagation_context(context: PropagationContext | DagContext) -> No
         if not timestamp.earliest <= timestamp.actual <= timestamp.latest:
             raise ValueError(f"event {index} actual must lie within [earliest, latest]")
 
+    _ = validated_order(len(events), context.activities, context.precedence_list)
+
+
+class _Edge(Protocol):
+    @property
+    def idx(self) -> int: ...
+    @property
+    def minimal_duration(self) -> float: ...
+    @property
+    def activity_type(self) -> int: ...
+
+
+def validated_order(
+    event_count: int,
+    activities: Mapping[tuple[int, int], _Edge],
+    precedence_list: Iterable[tuple[int, Iterable[tuple[int, int]]]],
+) -> tuple[int, ...]:
+    """Validate the shared topology without converting its timestamps."""
+    if event_count == 0:
+        raise ValueError("propagation context must contain at least one event")
     seen_activity_indices: set[int] = set()
     for (source, target), activity in activities.items():
         _require_non_negative_index(source, "activity source index")
@@ -366,16 +378,17 @@ def validate_propagation_context(context: PropagationContext | DagContext) -> No
         raise ValueError(f"activities missing from precedence_list: {sorted(unused_edges)}")
 
     queue: deque[int] = deque(index for index, degree in enumerate(indegree) if degree == 0)
-    visited = 0
+    order: list[int] = []
     while queue:
         node = queue.popleft()
-        visited += 1
+        order.append(node)
         for target in adjacency[node]:
             indegree[target] -= 1
             if indegree[target] == 0:
                 queue.append(target)
-    if visited != event_count:
+    if len(order) != event_count:
         raise ValueError("precedence list contains a cycle")
+    return tuple(order)
 
 
 def monte_carlo_from_context(context: PropagationContext, registry: DelayFamilyRegistry) -> MonteCarloPropagator:

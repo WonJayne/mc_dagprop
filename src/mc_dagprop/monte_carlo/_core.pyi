@@ -1,7 +1,7 @@
 # mc_dagprop/monte_carlo/_core.pyi
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 
 import numpy as np
 from numpy._typing import NDArray
@@ -123,3 +123,49 @@ class MonteCarloPropagator:
     def run_many(self, seeds: Iterable[int]) -> list[SimResult]: ...
 
 Simulator = MonteCarloPropagator
+
+def _ms_moment(weights: NDArray[np.uint64], times: NDArray[np.int64] | None) -> tuple[int, int]: ...
+def _ms_sparse_product(
+    tx: NDArray[np.int64],
+    a: NDArray[np.uint64],
+    ty: NDArray[np.int64],
+    b: NDArray[np.uint64],
+    maximum: bool,
+    compact: bool,
+) -> tuple[NDArray[np.int64], NDArray[np.uint64]]: ...
+def _ms_product(a: NDArray[np.uint64], b: NDArray[np.uint64], maximum: bool, offset: int) -> NDArray[np.uint64]: ...
+def _ms_product_block(
+    a: NDArray[np.uint64], b: NDArray[np.uint64], maximum: bool, offset: int
+) -> tuple[int, bytes]: ...
+
+class _MillisecondAnalyticPlan:
+    def __init__(
+        self,
+        step: int,
+        releases: Sequence[int],
+        latest: Sequence[int],
+        order: Sequence[int],
+        incoming: Sequence[Sequence[tuple[int, int]]],
+        edges: Sequence[int],
+        laws: Sequence[tuple[int, int, int, Sequence[int], NDArray[np.uint64]]],
+        lower: int,
+        upper: int,
+        compact: bool,
+    ) -> None: ...
+    def visit(
+        self,
+        selected: Sequence[int],
+        visitor: Callable[[int, int, int, bytes, bool, int, int | None, bytes, int, int, int], None],
+    ) -> None: ...
+
+class _MillisecondSampler:
+    def __init__(
+        self,
+        releases: Sequence[int],
+        order: Sequence[int],
+        incoming: Sequence[Sequence[tuple[int, int]]],
+        edges: Sequence[int],
+        laws: Sequence[tuple[int, int, Sequence[int], NDArray[np.uint64]]],
+    ) -> None: ...
+    def run(self, seed: int) -> tuple[list[int], list[int], list[int]]: ...
+    def run_many(self, seeds: Sequence[int]) -> list[tuple[list[int], list[int], list[int]]]: ...

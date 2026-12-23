@@ -5,31 +5,30 @@ from collections.abc import Iterable, Mapping
 
 import plotly.graph_objects as go
 
-from mc_dagprop import Activity, DagContext, Event, EventTimestamp, GenericDelayGenerator, Simulator
-from mc_dagprop.types import Second
+from mc_dagprop.ms import Activity, DelayFamilyRegistry, Event, EventTimestamp, MonteCarloPropagator, PropagationContext
 
 
 def simulate_and_collect(
-    dist_name: str, params: Mapping[str, float], seeds: Iterable[int], base_duration: Second = 60.0
-) -> list[float]:
+    dist_name: str, params: Mapping[str, float], seeds: Iterable[int], base_duration: int = 60_000
+) -> list[int]:
     """Run a Monte Carlo simulation and return realized times."""
 
-    events = [Event("A", EventTimestamp(0.0, 0.0, 0.0)), Event("B", EventTimestamp(0.0, 0.0, 0.0))]
+    events = [Event("A", EventTimestamp.window(0)), Event("B", EventTimestamp.window(0))]
     activities = {(0, 1): Activity(idx=0, minimal_duration=base_duration, activity_type=1)}
     precedence = [(1, [(0, 0)])]
-    ctx = DagContext(events, activities, precedence)
+    ctx = PropagationContext(events, activities, precedence)
 
-    gen = GenericDelayGenerator()
+    gen = DelayFamilyRegistry()
     if dist_name == "constant":
         gen.add_constant(1, factor=params["factor"])
     elif dist_name == "exponential":
         gen.add_exponential(1, scale=params["scale"], max_scale=params["max_scale"])
     elif dist_name == "gamma":
-        gen.add_gamma(1, shape=params["shape"], scale=params["scale"], max_scale=params.get("max_scale", 1e6))
+        gen.add_gamma(1, shape=params["shape"], scale=params["scale"], max_scale=params.get("max_scale", 10.0))
     else:
         raise ValueError(dist_name)
 
-    sim = Simulator(ctx, gen)
+    sim = MonteCarloPropagator.from_context(ctx, gen, step_ms=100)
     results = sim.run_many(seeds)
     return [res.realized[1] for res in results]
 
@@ -67,8 +66,8 @@ def main() -> None:
 
     fig.update_layout(
         title="Distribution of Arrival Times at B (after base 60s)",
-        xaxis_title="Realized time of B (s)",
-        yaxis_title="Count",
+        xaxis_title="Realized time of B (ms)",
+        yaxis_title="Probability density",
         barmode="overlay",
     )
     if not args.no_show:

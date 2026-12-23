@@ -7,7 +7,7 @@ import sys
 import numpy as np
 import pytest
 
-import mc_dagprop as mc
+from mc_dagprop import _legacy as mc
 from mc_dagprop.analytic import (
     AnalyticActivity,
     AnalyticContext,
@@ -123,7 +123,7 @@ def test_openbus_fixed_precedence_resource_activity_hand_computed() -> None:
 
 def test_low_level_malformed_inputs_raise_in_subprocess() -> None:
     code = """
-import mc_dagprop as mc
+from mc_dagprop import _legacy as mc
 ctx = mc.DagContext([mc.Event('e', mc.EventTimestamp(0, 1, 0))], {(0, 0): mc.Activity(-1, 0, 0)}, [])
 mc.MonteCarloPropagator(ctx, mc.GenericDelayGenerator())
 """

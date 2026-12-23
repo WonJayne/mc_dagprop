@@ -7,7 +7,7 @@ from collections.abc import Callable
 import numpy as np
 import pytest
 
-from mc_dagprop import Event, EventTimestamp
+from mc_dagprop._legacy import Event, EventTimestamp
 from mc_dagprop.analytic import (
     AnalyticActivity,
     AnalyticContext,

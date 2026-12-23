@@ -1,10 +1,17 @@
 # Propagation semantics
 
+The supported 2.x interface is [mc_dagprop.ms](milliseconds.md). The [arc42 SAD](architecture.md) explains presolve, shared ancestry and integer arithmetic. See also [measured performance](benchmarks.md).
+
+## Archived 1.x semantics
+
+The following contract is retained for interpreting old results and migrating existing models. Its seconds-based constructors are retired.
+
+
 This document is the public behavioural contract for `mc_dagprop` 1.0 release
 candidates. The shared `PropagationContext` and `DelayFamilyRegistry` are the
 supported construction path when a model must be evaluated by both backends.
 
-## Timestamps and event bounds
+### Timestamps and event bounds
 
 `EventTimestamp(earliest, latest, actual)` has one interpretation:
 
@@ -23,7 +30,7 @@ For a non-root event, propagation applies the maximum of its release time and
 all incoming predecessor completion times. Analytic clipping implements this
 lower release bound according to the configured underflow policy.
 
-## Activities and delay units
+### Activities and delay units
 
 Activity indices are contiguous integers starting at zero. Activity types are
 non-negative integers. A type without a registered family has deterministic
@@ -52,7 +59,7 @@ and weights must be non-negative; continuous distribution parameters must be
 positive. A finite input combination that overflows during multiplication,
 sampling, or propagation raises `OverflowError` instead of producing infinity.
 
-## Analytic PMFs and bounds
+### Analytic PMFs and bounds
 
 Analytic PMFs live on a zero-origin integer grid. All binary PMF operations
 require equal grid steps. Continuous families are converted to the distribution
@@ -68,7 +75,7 @@ Analytic bound policies have explicit mass semantics:
 - `REDISTRIBUTE` conditions on retained support. If no inside support exists,
   underflow is anchored at the lower bound and overflow at the upper bound.
 
-## Qualified backend equivalence
+### Qualified backend equivalence
 
 Universal analytic/Monte Carlo equivalence is not claimed. Call
 `validate_equivalence_domain(context, registry, step=..., mode=...)` before
@@ -92,7 +99,7 @@ analytic grid before event propagation. It is statistical, not sample-by-
 sample. Flooring only a final event time is not equivalent on a multi-activity
 path because floor quantization is not additive.
 
-## Dependence at merges
+### Dependence at merges
 
 The analytic propagator follows the Büker--Seybold marginal method. It stores one
 PMF per event and combines incoming event-time PMFs as independent at a merge.
@@ -107,7 +114,7 @@ Call `validate_exact_equivalence_domain(...)` to reject it explicitly, or
 An exact analytic treatment of dependent reconvergence would require conditional
 or joint-state distributions rather than one marginal PMF per event.
 
-## Seeds and thread safety
+### Seeds and thread safety
 
 Activity types, activity indices, and event indices use the non-negative
 signed-32-bit domain `[0, 2**31 - 1]`. Boolean values are rejected rather than
