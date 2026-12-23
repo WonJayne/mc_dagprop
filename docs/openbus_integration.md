@@ -19,4 +19,6 @@ metadata within that interval. For cross-backend validation, OpenBus must call
 `validate_equivalence_domain(...)`; event bounds must be nonbinding and incoming
 branches at a merge must not share stochastic activity ancestry.
 
+For the millisecond API, call `ms.AnalyticPropagator.from_context` and inspect the presolve report. Shared time or survival dependencies remaining after reduction raise by default. See [millisecond propagation](milliseconds.md) for controls and the [architecture description](architecture.md) for the boundary between railway conflict modelling and generic support proofs.
+
 The current kernel evaluates fixed precedence graphs. Dynamic conflict-order selection and dispatching policies are outside `mc_dagprop` and must be represented by alternative graphs or future policy layers.

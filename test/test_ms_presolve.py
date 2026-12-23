@@ -7,6 +7,7 @@ from random import Random
 import pytest
 
 from mc_dagprop import ms
+from mc_dagprop.frontend import EquivalenceDomainError
 
 
 def graph(bounds: list[tuple[int, int]], edges: list[tuple[int, int, int, int]]) -> ms.PropagationContext:
@@ -79,7 +80,7 @@ def test_remove_shared_mass_exactly_once_and_keep_intermediate_and_final_losses(
 def test_binding_upper_cap_breaks_path_dominance() -> None:
     ctx = graph([(0, 100), (0, 3), (0, 100)], [(0, 1, 10, 0), (1, 2, 1, 0), (0, 2, 8, 0)])
     capped = ms.AnalyticPropagator.from_context(ctx, registry(), step_ms=1)
-    assert not capped.presolve_report.removed_activities
+    assert capped.presolve_report.removed_activities == (1,)  # Cap makes the indirect input dominated.
     assert masses(capped.run()[-1]) == {8: ms.UNIT}
     removed = ms.AnalyticPropagator.from_context(ctx, registry(), step_ms=1, overflow_rule=ms.OverflowRule.REMOVE)
     assert removed.presolve_report.removed_activities == (2,)
@@ -87,7 +88,8 @@ def test_binding_upper_cap_breaks_path_dominance() -> None:
     conditioned = ms.AnalyticPropagator.from_context(
         ctx, registry(), step_ms=1, overflow_rule=ms.OverflowRule.REDISTRIBUTE
     )
-    assert not conditioned.presolve_report.removed_activities
+    assert conditioned.presolve_report.removed_activities == (1,)
+    assert masses(conditioned.run()[-1]) == {8: ms.UNIT}
     assert masses(conditioned.run()[-1]) == {8: ms.UNIT}
 
 
@@ -112,7 +114,7 @@ def test_multiple_diamonds_warn_once_and_report_original_indices() -> None:
     assert len(seen) == 1
     assert {d.target for d in model.presolve_report.diamonds} == {3, 4}
     with pytest.raises(TypeError):
-        ms.AnalyticPropagator.from_context(ctx, registry(), step_ms=1, allow_stochastic_diamonds=1)
+        ms.AnalyticPropagator.from_context(ctx, registry(), step_ms=1, allow_stochastic_diamonds=1)  # pyright: ignore[reportArgumentType]
 
 
 def test_all_removed_arcs_have_a_final_witness_on_random_dags() -> None:
@@ -125,7 +127,7 @@ def test_all_removed_arcs_have_a_final_witness_on_random_dags() -> None:
         ]
         rng.shuffle(edges)
         ctx = graph([(0, 1000)] * 10, edges)
-        model = ms.AnalyticPropagator.from_context(ctx, registry(), step_ms=1)
+        model = ms.AnalyticPropagator.from_context(ctx, registry(), step_ms=1, use_support_bounds=False)
         removed = set(model.presolve_report.removed_activities)
         for edge, (src, dst, lag, _) in enumerate(edges):
             longest = {src: 0}
@@ -164,3 +166,187 @@ def test_removed_deterministic_copy_does_not_hide_a_residual_diamond() -> None:
         ms.AnalyticPropagator.from_context(ctx, registry(), step_ms=1)
     assert exc.value.report.removed_activities == (3,)
     assert exc.value.report.diamonds == (ms.StochasticDiamond(4, 0, (2, 3)),)
+
+
+def test_release_and_cap_absorb_shared_time_but_validation_still_checks_original_bounds() -> None:
+    for window, result in [((20, 40), {20: ms.UNIT}), ((0, 0), dict.fromkeys([0, 10, 20], ms.UNIT // 3))]:
+        ctx = graph(
+            [(0, 40), (0, 40), window, (0, 40), (0, 40)],
+            [(0, 1, 0, 1), (1, 2, 0, 0), (1, 3, 0, 0), (2, 4, 0, 0), (3, 4, 0, 0)],
+        )
+        model = ms.AnalyticPropagator.from_context(ctx, registry(), step_ms=1)
+        assert model.presolve_report.absorbed_events == (2,)
+        assert masses(model.run()[-1]) == result
+        with pytest.raises(ms.StochasticDiamondError):
+            ms.AnalyticPropagator.from_context(ctx, registry(), step_ms=1, use_support_bounds=False)
+        with pytest.raises(EquivalenceDomainError, match="binding bounds"):
+            model.validate_equivalence_domain()
+
+
+def test_absorption_clears_time_before_a_non_dominated_merge() -> None:
+    ctx = graph(
+        [(0, 50), (0, 50), (20, 50), (0, 50), (0, 50)],
+        [(0, 1, 0, 1), (1, 2, 0, 0), (1, 3, 10, 0), (2, 4, 0, 0), (3, 4, 0, 0)],
+    )
+    model = ms.AnalyticPropagator.from_context(ctx, registry(), step_ms=1)
+    assert model.presolve_report.absorbed_events == (2,)
+    assert model.presolve_report.removed_activities == ()
+    assert masses(model.run()[-1]) == {20: 2 * (ms.UNIT // 3), 30: ms.UNIT // 3}
+
+
+@pytest.mark.parametrize("window", [(10, 20), (0, 10), (1, 9)])
+def test_dominated_branch_still_controls_survival(window: tuple[int, int]) -> None:
+    ctx = graph([(0, 100), window, (0, 100), (0, 100)], [(0, 1, 0, 1), (0, 2, 30, 0), (1, 3, 0, 0), (2, 3, 0, 0)])
+    model = ms.AnalyticPropagator.from_context(
+        ctx, registry(), step_ms=1, underflow_rule=ms.UnderflowRule.REMOVE, overflow_rule=ms.OverflowRule.REMOVE
+    )
+    assert model.presolve_report.dominated_activities == (2,)
+    assert not model.presolve_report.removed_activities
+    first, final = model.run()[1::2]
+    assert first.pmf.total_mass == (0 if window == (1, 9) else 2 * (ms.UNIT // 3))
+    assert final.pmf.total_mass == first.pmf.total_mass
+    assert final.underflow == final.overflow == 0
+
+
+def test_dead_deterministic_branch_is_not_full_mass() -> None:
+    ctx = graph([(0, 100), (0, 1), (0, 100), (0, 100)], [(0, 1, 2, 0), (0, 2, 30, 0), (1, 3, 0, 0), (2, 3, 0, 0)])
+    model = ms.AnalyticPropagator.from_context(ctx, registry(), step_ms=1, overflow_rule=ms.OverflowRule.REMOVE)
+    assert model.run()[-1].pmf.total_mass == 0
+
+
+def test_shared_removal_survives_time_reset_and_dominance() -> None:
+    ctx = graph(
+        [(0, 100), (0, 10), (20, 100), (30, 100), (0, 100)],
+        [(0, 1, 0, 1), (1, 2, 0, 0), (1, 3, 0, 0), (2, 4, 0, 0), (3, 4, 0, 0)],
+    )
+    with pytest.raises(ms.StochasticDiamondError) as exc:
+        ms.AnalyticPropagator.from_context(ctx, registry(), step_ms=1, overflow_rule=ms.OverflowRule.REMOVE)
+    report = exc.value.report
+    assert report.diamonds == (ms.StochasticDiamond(4, 0, (2, 3)),)
+    assert report.absorbed_events == (2, 3)
+    assert report.dominated_activities == (3,)
+    assert report.removed_activities == ()
+
+
+def test_dominated_survival_can_depend_on_the_winning_time() -> None:
+    # The left arm survives only when X <= 10. The right arm arrives at X + 30.
+    # Multiplication would give positive mass at 50 even though that draw died.
+    ctx = graph(
+        [(0, 100), (0, 100), (0, 10), (0, 100), (0, 100)],
+        [(0, 1, 0, 1), (1, 2, 0, 0), (1, 3, 30, 0), (2, 4, 0, 0), (3, 4, 0, 0)],
+    )
+    with pytest.raises(ms.StochasticDiamondError) as exc:
+        _ = ms.AnalyticPropagator.from_context(ctx, registry(), step_ms=1, overflow_rule=ms.OverflowRule.REMOVE)
+    assert exc.value.report.dominated_activities == (3,)
+    assert exc.value.report.removed_activities == ()
+    assert exc.value.report.diamonds == (ms.StochasticDiamond(4, 0, (2, 3)),)
+
+
+def test_constant_output_with_variable_removal_keeps_dependency() -> None:
+    ctx = graph(
+        [(0, 100), (0, 100), (0, 100), (0, 100), (10, 10)],
+        [(0, 1, 0, 1), (1, 2, 0, 0), (1, 3, 0, 0), (2, 4, 0, 0), (3, 4, 0, 0)],
+    )
+    with pytest.raises(ms.StochasticDiamondError):
+        ms.AnalyticPropagator.from_context(
+            ctx, registry(), step_ms=1, underflow_rule=ms.UnderflowRule.REMOVE, overflow_rule=ms.OverflowRule.REMOVE
+        )
+    model = ms.AnalyticPropagator.from_context(ctx, registry(), step_ms=1)
+    assert masses(model.run()[-1]) == {10: ms.UNIT}
+
+
+def test_zero_endpoints_and_equality_in_support_dominance() -> None:
+    ctx = graph([(0, 100)] * 4, [(0, 1, 0, 0), (0, 2, 20, 0), (1, 3, 0, 1), (2, 3, 0, 0)])
+    reg = ms.DelayFamilyRegistry()
+    reg.add_empirical(1, [0, 10, 20, 21], [0, 1, 1, 0])
+    model = ms.AnalyticPropagator.from_context(ctx, reg, step_ms=1)
+    assert model.presolve_report.removed_activities == model.presolve_report.dominated_activities == (2,)
+    assert masses(model.run()[-1]) == {20: ms.UNIT}
+    with pytest.raises(TypeError):
+        ms.AnalyticPropagator.from_context(ctx, reg, step_ms=1, use_support_bounds=1)  # pyright: ignore[reportArgumentType]
+
+
+def test_redistribution_does_not_use_the_release_as_a_dominance_witness() -> None:
+    ctx = graph([(0, 100)] * 3 + [(15, 100)], [(0, 1, 0, 1), (0, 2, 10, 0), (1, 3, 0, 0), (2, 3, 0, 0)])
+    model = ms.AnalyticPropagator.from_context(ctx, registry(), step_ms=1, underflow_rule=ms.UnderflowRule.REDISTRIBUTE)
+    assert not model.presolve_report.removed_activities
+    assert masses(model.run()[-1]) == {20: ms.UNIT}
+
+
+@pytest.mark.parametrize("under", [ms.UnderflowRule.TRUNCATE, ms.UnderflowRule.REMOVE])
+@pytest.mark.parametrize("over", [ms.OverflowRule.TRUNCATE, ms.OverflowRule.REMOVE])
+def test_strict_support_certificates_against_joint_enumeration(under: ms.UnderflowRule, over: ms.OverflowRule) -> None:
+    # UNIT is divisible by 15, so every joint realization has an exact integer count.
+    rng = Random(3251)
+    reg = registry()
+    reg.add_empirical(2, [0, 2, 4, 6, 8], [1] * 5)
+    accepted = 0
+    for case in range(120):
+        bounds = [(0, 100)]
+        for _ in range(6):
+            a, b = rng.randrange(31), rng.randrange(40)
+            bounds.append((min(a, b), max(a, b)))
+        edges = [(0, 1, 0, 1), (1, 2, 0, 0), (1, 3, 1, 0), (2, 4, 0, 2), (3, 5, 2, 0), (4, 6, 0, 0), (5, 6, 0, 0)]
+        if case % 3 == 1:
+            # Keep the common prefix and the losing branch alive. Only the
+            # other arm and the target can lose mass.
+            bounds[1] = bounds[3] = bounds[5] = (0, 100)
+            edges[3] = (2, 4, 25, 2)
+        elif case % 3 == 2:
+            edges[2] = (0, 3, 1, 0)  # Independent survival control.
+        if rng.randrange(2):
+            edges.append((1, 6, rng.randrange(12), 0))
+        ctx = graph(bounds, edges)
+        try:
+            model = ms.AnalyticPropagator.from_context(ctx, reg, step_ms=1, underflow_rule=under, overflow_rule=over)
+        except ms.StochasticDiamondError:
+            continue
+        accepted += 1
+        expected: list[Counter[int | str]] = [Counter() for _ in bounds]
+        for x, y in product([0, 10, 20], range(0, 10, 2)):
+            times: dict[int, int] = {0: 0}
+            expected[0][0] += 1
+            for t in range(1, len(bounds)):
+                preds = [(s, d, k) for s, v, d, k in edges if v == t]
+                if any(s not in times for s, _, _ in preds):
+                    continue
+                raw = max(times[s] + d + (0, x, y)[k] for s, d, k in preds)
+                lo, hi = bounds[t]
+                if raw < lo and under is ms.UnderflowRule.REMOVE:
+                    expected[t]["low"] += 1
+                elif raw > hi and over is ms.OverflowRule.REMOVE:
+                    expected[t]["high"] += 1
+                else:
+                    times[t] = min(hi, max(lo, raw))
+                    expected[t][times[t]] += 1
+        for result, counts in zip(model.run(), expected, strict=True):
+            assert result.underflow == counts.pop("low", 0) * (ms.UNIT // 15)
+            assert result.overflow == counts.pop("high", 0) * (ms.UNIT // 15)
+            assert masses(result) == {t: w * (ms.UNIT // 15) for t, w in counts.items()}
+    assert accepted > 10
+
+
+def test_release_absorbs_an_arm_only_with_lower_truncation() -> None:
+    ctx = graph([(0, 50)] * 3 + [(15, 50)], [(0, 1, 10, 0), (0, 2, 0, 1), (1, 3, 0, 0), (2, 3, 0, 0)])
+    model = ms.AnalyticPropagator.from_context(ctx, registry(), step_ms=1)
+    assert model.presolve_report.removed_activities == (2,)
+    assert masses(model.run()[-1]) == {15: 2 * (ms.UNIT // 3), 20: ms.UNIT // 3}
+    removal = ms.AnalyticPropagator.from_context(ctx, registry(), step_ms=1, underflow_rule=ms.UnderflowRule.REMOVE)
+    assert not removal.presolve_report.removed_activities
+    assert removal.run()[-1].underflow == 2 * (ms.UNIT // 3)
+
+
+def test_ties_keep_a_witness_and_do_not_hide_checked_overflow() -> None:
+    limit = (1 << 63) - 1
+    ctx = graph([(limit, limit)] * 3, [(0, 2, 0, 0), (1, 2, 0, 1)])
+    reg = ms.DelayFamilyRegistry()
+    reg.add_empirical(1, [0, 1], [1, 0])
+    model = ms.AnalyticPropagator.from_context(ctx, reg, step_ms=1)
+    assert model.presolve_report.dominated_activities == (1,)
+    assert not model.presolve_report.removed_activities
+    with pytest.raises(OverflowError):
+        _ = model.run()
+    tied = graph([(0, 10)] * 4, [(0, 3, 10, 0), (1, 3, 10, 0), (2, 3, 10, 0)])
+    model = ms.AnalyticPropagator.from_context(tied, reg, step_ms=1)
+    assert model.presolve_report.removed_activities == (1, 2)
+    assert masses(model.run()[-1]) == {10: ms.UNIT}

@@ -32,11 +32,15 @@ assert sampled.run(42).realized[1] in arrival.values
 
 ## Analytic presolve and shared randomness
 
-`ms.AnalyticPropagator.from_context` reduces the graph by default. It drops a fixed-duration edge only when a retained path from the same source guarantees at least its lag on every surviving realization. It checks positive counts in the compiled laws. For example, a 60 s edge is redundant if an alternative path guarantees 19.790 s followed by 60 s and no intermediate cap weakens that guarantee. A binding upper TRUNCATE can weaken a path. Presolve skips paths through potentially binding REDISTRIBUTE operations. Set `reduce_transitive=False` for a control run.
+`ms.AnalyticPropagator.from_context` runs two passes by default. Weighted transitive reduction drops a fixed-duration edge when another path from the same source guarantees at least its lag on every surviving realization. It checks positive counts in the compiled laws. For example, a 60 s edge is redundant if an alternative path guarantees 19.790 s followed by 60 s and no intermediate cap weakens that guarantee. A binding upper TRUNCATE can weaken a path. Presolve skips paths through potentially binding REDISTRIBUTE operations. Set `reduce_transitive=False` to disable this pass.
 
 With REMOVE, every retained path still requires its source to survive. Removing a dominated copy preserves that requirement and avoids multiplying the same upstream survival probability twice. Losses are recorded where clipping occurs. The original context, Monte Carlo draw order and cause indices stay unchanged.
 
-After reduction, construction raises `ms.StochasticDiamondError` when incoming branches share a random activity. Inspect `exc.report` on the exception. The structural check is conservative. For instance, a release can absorb a shared delay. To explicitly accept the independence approximation for an exploratory run, use
+Support analysis bounds each branch by its earliest and latest possible arrival on survivors. It ignores timing dependencies absorbed by a release or cap. An input which cannot beat the guaranteed maximum is dominated, including ties. Presolve keeps one witness and only deletes a dominated branch if survival is guaranteed and checked addition is safe. With REMOVE, a fixed time may still carry random survival. With lower TRUNCATE the release also supplies a guaranteed floor. A release under REMOVE or REDISTRIBUTE cannot supply that floor.
+
+Set `use_support_bounds=False` for weighted reduction alone. Set both switches to false for the original graph and structural ancestry check. See the [architecture description](architecture.md) for the reasoning and railway integration boundary.
+
+After both passes, construction raises `ms.StochasticDiamondError` if incoming branches still share a relevant random activity. Inspect `exc.report` on the exception. The check is conservative. To explicitly accept the independence approximation for an exploratory run, use
 
 ```python
 model = ms.AnalyticPropagator.from_context(
@@ -47,7 +51,7 @@ for witness in report.diamonds:
     print(witness.target, witness.predecessors, witness.shared_activity)
 ```
 
-If any remain, construction emits one `ms.StochasticDiamondWarning`. The report contains one witness per affected merge and `removed_activities` lists all dropped activity indices. All indices refer to the input graph. The engine combines retained marginals independently in supplied order. Both arrival times and retained mass can be biased. Explicit acceptance leaves `validate_equivalence_domain()` strict.
+If any remain, construction emits one `ms.StochasticDiamondWarning`. The report contains one witness per affected merge and `removed_activities` lists all dropped activity indices. `dominated_activities` lists timing dominance certificates from support analysis, including any inputs retained for survival or checked arithmetic. `absorbed_events` lists varying incoming time intervals that collapse to one time bound. This does not guarantee any survivors. All indices refer to the input graph. The engine combines retained marginals independently in supplied order. Both arrival times and retained mass can be biased. Explicit acceptance leaves `validate_equivalence_domain()` strict.
 
 ## Integer mass contract
 

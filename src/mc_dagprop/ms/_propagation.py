@@ -73,20 +73,29 @@ class AnalyticPropagator:
         underflow_rule: UnderflowRule = UnderflowRule.TRUNCATE,
         overflow_rule: OverflowRule = OverflowRule.TRUNCATE,
         reduce_transitive: bool = True,
+        use_support_bounds: bool = True,
         allow_stochastic_diamonds: bool = False,
     ) -> Self:
-        """Reduce provably dominated deterministic arcs before testing independence.
+        """Reduce weighted paths and prove timing dominance before testing independence.
 
         Reject shared stochastic ancestry by default. Opting in warns once
         at construction. The report and all event IDs use the original DAG.
         """
         if not isinstance(underflow_rule, UnderflowRule) or not isinstance(overflow_rule, OverflowRule):
             raise TypeError("invalid clipping rule")
-        if not isinstance(reduce_transitive, bool) or not isinstance(allow_stochastic_diamonds, bool):
+        if not all(
+            isinstance(flag, bool) for flag in (reduce_transitive, use_support_bounds, allow_stochastic_diamonds)
+        ):
             raise TypeError("reduction and diamond policies must be booleans")
         plan = _Plan(context, registry, step_ms, quantization)
         incoming, report = presolve(
-            context, plan.incoming, plan.increments, underflow_rule, overflow_rule, reduce_transitive
+            context,
+            plan.incoming,
+            plan.increments,
+            underflow_rule,
+            overflow_rule,
+            reduce_transitive,
+            use_support_bounds,
         )
         if report.diamonds:
             if not allow_stochastic_diamonds:
@@ -115,7 +124,7 @@ class AnalyticPropagator:
         ranges: dict[int, tuple[int, int]] = {}
         for i in self._plan.context.order:
             bounds: list[tuple[int, int]] = []
-            for src, edge in self._incoming[i]:
+            for src, edge in self._plan.incoming[i]:
                 pmf = self._plan.increments[edge]
                 positive = [t for t, w in zip(pmf.values, pmf.counts(), strict=True) if w]
                 low, high = ranges[src]
