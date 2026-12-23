@@ -22,6 +22,25 @@ The ratio uses unrounded mean wall times. Peak process working set fell 32%. Mea
 
 Mild and stronger are single observations. Monte Carlo values are the previous 20,000-seed results per profile. No new calibration or dependence correction was applied. The synthetic profiles do not establish accuracy on operational data.
 
+### Monte Carlo with 10,000 scenarios versus analytical propagation
+
+A separate comparison on the central case at 1 ms used the same 128 targets, graph, laws, cutoffs and shared Windows host for both engines. Each timing covers one analytical evaluation or **10,000** scenarios. Four fresh processes per engine ran serially in alternating order, MC–analytic–analytic–MC then the reverse. We repeated the same two seed blocks for timing. There are 20,000 distinct scenarios in total. Setup, fingerprint checks and file output are excluded.
+
+| Wall time, seconds | Run 1 | Run 2 | Run 3 | Run 4 | Mean |
+|---|---:|---:|---:|---:|---:|
+| Monte Carlo including survival and scoring | 7.93 | 7.01 | 6.69 | 6.96 | 7.15 |
+| Analytical evaluation including scoring | 29.17 | 29.76 | 29.34 | 28.15 | 29.10 |
+
+Monte Carlo took about **one quarter of the time** for these summaries. The public sampler used batches of 64 on the original graph. On average, sampling and returning Python results took 4.59 s, collecting int64 event times 2.50 s, applying upper REMOVE along every original predecessor 0.03 s and scoring 0.03 s. Lower TRUNCATE is already enforced by the sampler. All sampled target delays and survival indicators matched the frozen replay. The analytical callback spent 1.64 s scoring occupied blocks. Mean peak process working sets were 256 MB for sampling and 195 MB for propagation.
+
+| Result | Pooled mean delay | Pooled P95 | Mean absolute difference across 128 arrival means | Mean absolute difference across 128 arrival P95s |
+|---|---:|---:|---:|---:|
+| Analytical | 90.890 s | 224.125 s | — | — |
+| MC seeds 1123–11122 | 90.928 s | 224.328 s | 0.311 s | 1.021 s |
+| MC seeds 11123–21122 | 90.770 s | 224.156 s | 0.439 s | 0.953 s |
+
+The pooled quantile uses all surviving arrival delays. Per-arrival differences use the analytical marginal as the comparison point. Neither method is ground truth for this graph. Monte Carlo samples the shared ancestors directly but has sampling noise, particularly in tails. Propagation computes integer marginals with rounding and the 47 accepted independence approximations. No removal occurred in the bounded case. The earlier P3/P8 timing session above ran faster on the shared host. Use only within-session ratios.
+
 ### Correctness controls
 
 - All 6,000 event fingerprints and presolve report digests matched P3 for central 1 ms, central 100 ms and fixed-delay 1 ms. Each event comparison covers all logical timestamps, every integer count, total survival and both local losses.

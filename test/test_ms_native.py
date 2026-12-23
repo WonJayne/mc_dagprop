@@ -114,16 +114,10 @@ def test_shifted_law_crosses_tiles_after_partial_remove() -> None:
         ms.Event("dense", ms.EventTimestamp.window(0)),
     ]
     graph = ms.PropagationContext(
-        events,
-        {(i, i + 1): ms.Activity(i, 0, i + 1) for i in range(3)},
-        [(i + 1, [(i, i)]) for i in range(3)],
+        events, {(i, i + 1): ms.Activity(i, 0, i + 1) for i in range(3)}, [(i + 1, [(i, i)]) for i in range(3)]
     )
     model = ms.AnalyticPropagator.from_context(
-        graph,
-        registry,
-        step_ms=1,
-        underflow_rule=ms.UnderflowRule.REMOVE,
-        overflow_rule=ms.OverflowRule.REMOVE,
+        graph, registry, step_ms=1, underflow_rule=ms.UnderflowRule.REMOVE, overflow_rule=ms.OverflowRule.REMOVE
     )
     results = model.run()
     for got, expected in zip(results, model._run_reference(), strict=True):
