@@ -366,6 +366,41 @@ def test_transitive_witness_cannot_hide_zero_endpoint_overflow(
         model._run_reference()
 
 
+@pytest.mark.parametrize(("weighted", "support"), [(True, False), (False, True), (True, True)])
+def test_preserve_ancestors_of_checked_additions_only(weighted: bool, support: bool) -> None:
+    limit = (1 << 63) - 1
+    # The zero at time 12 is safe locally. It reaches the final checked
+    # addition through a shift. An independent redundant edge remains safe.
+    ctx = graph(
+        [(0, 20)] * 4 + [(limit - 20, limit)] + [(0, 20)] * 2,
+        [
+            (0, 1, 5, 0),
+            (1, 2, 0, 0),
+            (0, 2, 5, 1),
+            (2, 3, 1, 0),
+            (3, 4, limit - 6, 0),
+            (0, 5, 5, 0),
+            (5, 6, 0, 0),
+            (0, 6, 4, 0),
+        ],
+    )
+    reg = ms.DelayFamilyRegistry()
+    reg.add_empirical(1, [0, 7], [1, 0])
+    model = ms.AnalyticPropagator.from_context(
+        ctx,
+        reg,
+        step_ms=1,
+        overflow_rule=ms.OverflowRule.REMOVE,
+        reduce_transitive=weighted,
+        use_support_bounds=support,
+    )
+    assert model.presolve_report.removed_activities == (7,)
+    with pytest.raises(OverflowError):
+        model.run_selected([6])
+    with pytest.raises(OverflowError):
+        model._run_reference()
+
+
 def test_ties_keep_a_witness_and_do_not_hide_checked_overflow() -> None:
     limit = (1 << 63) - 1
     ctx = graph([(limit, limit)] * 3, [(0, 2, 0, 0), (1, 2, 0, 1)])

@@ -69,6 +69,24 @@ def _support(law: DiscretePMF) -> tuple[int, int]:
     return values[first], values[last]
 
 
+def _overflow_risks(
+    context: PropagationContext, incoming: tuple[Predecessors, ...], increments: tuple[DiscretePMF, ...]
+) -> frozenset[int]:
+    """Keep the original inputs of every potentially overflowing addition.
+
+    A redundant branch can extend the logical grid with zero-count ticks.
+    Those ticks can trigger checked overflow several activities later.
+    """
+    sensitive: set[int] = set()
+    protected: set[int] = set()
+    for node in reversed(context.order):
+        for source, edge in incoming[node]:
+            if node in sensitive or context.events[source].timestamp.latest + increments[edge].values[-1] > MAX_TIME:
+                protected.add(edge)
+                sensitive.add(source)
+    return frozenset(protected)
+
+
 def _reduce_merge(
     preds: Predecessors,
     order: tuple[int, ...],
@@ -208,14 +226,7 @@ def presolve(
     rank = {node: i for i, node in enumerate(context.order)}
     ranges = {law: _support(law) for law in dict.fromkeys(increments)}
     limits = tuple(ranges[law] for law in increments)
-    # Both passes must preserve checked additions at logical endpoints.
-    # Positive support alone excludes zero-count ticks on either operand.
-    overflow_risks = frozenset(
-        edge
-        for preds in incoming
-        for source, edge in preds
-        if context.events[source].timestamp.latest + increments[edge].values[-1] > MAX_TIME
-    )
+    overflow_risks = _overflow_risks(context, incoming, increments)
     kept = list(incoming)
     upper = [e.timestamp.earliest for e in context.events]
     through: list[Predecessors] = [() for _ in incoming]

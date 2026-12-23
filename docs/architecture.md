@@ -93,6 +93,8 @@ For a deterministic direct lag of 60 s, a path with minimum increments 19.790 s 
 
 ### Support certificates
 
+Before either deletion pass, walk the graph in reverse topological order. If the source's latest timestamp plus the last logical increment tick could exceed signed 64-bit time, preserve that edge and the incoming paths feeding its source. A zero-count endpoint can extend an upstream grid and overflow only after later shifts. Unrelated branches remain eligible for reduction.
+
 For each input, add the first and last **positive-count** increments to its predecessor's lower and upper surviving time bounds. The maximum of the lower endpoints gives a guaranteed floor. The maximum of the upper endpoints bounds every realization. Clipping both endpoints gives a conservative enclosure on survivors. Empty survival is possible.
 
 - **Absorption.** If the clipped interval is a point, downstream time has no remaining variability. If the event can remove mass, retain the relevant raw time inputs in its survival dependencies. A fixed timestamp alone cannot certify full mass.
