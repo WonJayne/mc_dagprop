@@ -4,7 +4,7 @@ Work in order. Preserve the existing marginal independence assumption. Keep the 
 
 ## Increment 1 — correctness and consistency
 
-- Introduce checked signed 64-bit milliseconds for timestamps, absolute delays, durations, bounds and results. Use a positive integral grid width in ms, default 1000, minimum 1. Specify alignment, overflow and per-activity projection.
+- Introduce checked signed 64-bit milliseconds for timestamps, absolute delays, durations, bounds and results. Use a positive integral grid width in ms, default 1000, minimum 1. Support a 3,600,000 ms operation horizon independently of bucket width. Specify alignment, overflow and per-activity projection.
 - Separate continuous law evaluation from discrete propagation. Support flooring and mean-preserving projection. Keep dimensionless parameters distinct from absolute quantities.
 - Store integer bucket counts with unit mass 2^64 - 1. Accumulate products at full precision. Round once per operation with deterministic largest remainders. Preserve subprobabilities, removed mass and zero-mass anchors.
 - Use the direct, tie-safe maximum identity on sorted union support. Repair legacy floating-point tail cancellation. Check tiny positive bins explicitly.

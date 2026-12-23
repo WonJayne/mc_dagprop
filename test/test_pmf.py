@@ -21,6 +21,7 @@ class TestDiscretePMF(unittest.TestCase):
 
         result = pmf_a.maximum(pmf_b)
 
+        self.assertEqual(result.probabilities[-1], 2 * tiny_mass)
         self.assertTrue(np.all(result.probabilities >= 0.0))
         self.assertTrue(np.isclose(float(result.total_mass), 1.0, rtol=1e-12, atol=1e-15))
 

@@ -241,9 +241,15 @@ class DiscretePMF:
             result[present] = cumulative[indices[present]]
             return result
 
-        maximum_cdf = cdf_on_support(self) * cdf_on_support(other)
-        probabilities = np.diff(np.concatenate((np.array([0.0], dtype=np.longdouble), maximum_cdf)))
-        probabilities = np.maximum(probabilities, np.longdouble(0.0))
+        # Count ties only on the left. Differencing CDF products erases
+        # representable upper-tail bins when both cumulative values round to one.
+        left = cdf_on_support(self)
+        right = cdf_on_support(other)
+        probabilities = np.zeros(len(support), dtype=np.longdouble)
+        i = np.searchsorted(support, self.values)
+        j = np.searchsorted(support, other.values)
+        probabilities[i] = self.probabilities * right[i]
+        probabilities[j] += other.probabilities * np.concatenate(([np.longdouble(0)], left[:-1]))[j]
         return self._from_operation(
             support, probabilities, self.step, self._expected_mass(float(self.total_mass), float(other.total_mass))
         )

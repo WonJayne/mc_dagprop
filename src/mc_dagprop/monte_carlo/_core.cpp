@@ -433,6 +433,11 @@ struct GammaDist {
         constexpr int FAST_PATH_ATTEMPTS = 8;
         const double maximum_unit_scale = max_scale / scale;
         const double maximum_seconds = scaled_product(max_scale, d);
+        // Avoid unbounded rejection inside the MSVC gamma sampler for
+        // extreme shapes. The inverse sampler has a large-shape branch.
+        if (shape >= 1.0e7) {
+            return sample_truncated_gamma(rng, shape, scale, max_scale, d);
+        }
         std::gamma_distribution<double> distribution(shape, 1.0);
         for (int attempt = 0; attempt < FAST_PATH_ATTEMPTS; ++attempt) {
             const double sample = distribution(rng);

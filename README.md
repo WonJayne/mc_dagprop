@@ -15,6 +15,11 @@ The package provides two propagation modes:
 Both engines share the same event/activity DAG model and expose aligned naming:
 `MonteCarloPropagator` and `AnalyticPropagator`. The recommended public construction path is `PropagationContext` plus `DelayFamilyRegistry`, followed by each backend's `from_context(...)` constructor.
 
+## Integer millisecond propagation
+
+Use [mc_dagprop.ms](docs/milliseconds.md) for checked integer times, configurable grids down to 1 ms,
+and fixed-point weights shared by both engines. Existing top-level constructors still use seconds.
+
 ## Background
 
 **mc\_dagprop** was developed as part of the
@@ -182,9 +187,9 @@ Notes:
 - `create_analytic_propagator(..., validate=True)` validates PMF alignment,
   mass consistency, indices, and DAG acyclicity before running.
 - PMF binary operations (`convolve` and `maximum`) use numerically stable
-  intermediates (`np.longdouble`) and a post-operation mass correction. This
-  prevents tiny probabilities from being lost to cumulative floating-point
-  drift in deep analytic propagation chains.
+  intermediates (`np.longdouble`) and a post-operation mass correction. Maximum
+  uses a direct probability identity to preserve small upper-tail buckets.
+  Floating-point totals alone cannot certify individual tail accuracy.
 - The analytic backend bounds each event distribution to `[event.earliest, event.latest]`; `latest` is a hard bound. Use `step=1` for exact tests; a coarser `step=3` may be practical for examples when the timetable grid supports it.
 - Clipping policies are explicit: `TRUNCATE` moves mass to the nearest boundary and preserves total mass; `REMOVE` reports removed mass and returns an explicit sub-probability PMF, including a zero-mass PMF when everything is removed; `REDISTRIBUTE` conditionalizes retained mass or anchors each outside tail at its corresponding bound when none remains.
 - The Monte Carlo backend treats `latest` as semantic metadata and does not cap realised event times.
