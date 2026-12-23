@@ -112,7 +112,7 @@ inline Array product(const Array &a, const Array &b, bool maximum, std::size_t o
 
 using Incoming = std::vector<std::vector<std::pair<std::size_t,std::size_t>>>;
 using Times = std::vector<Time>;
-using Sample = std::pair<Times, Times>;
+using Sample = std::tuple<Times, Times, std::vector<int>>;
 
 struct Law {
     Time origin, step;
@@ -150,6 +150,7 @@ public:
     Sample run(Count seed) const {
         std::mt19937_64 rng(seed);
         Times realized = releases, durations;
+        std::vector<int> cause(releases.size(), -1);
         durations.reserve(edges.size());
         for (auto edge : edges) {
             const auto &law = laws.at(edge);
@@ -164,10 +165,15 @@ public:
                 Time duration = durations.at(edge);
                 if (realized.at(src) > std::numeric_limits<Time>::max() - duration)
                     throw std::overflow_error("millisecond event time overflow");
-                realized.at(node) = std::max(realized.at(node), realized.at(src)+duration);
+                const Time completion = realized.at(src) + duration;
+                // Match the seconds engine: the last predecessor wins ties.
+                if (completion >= realized.at(node)) {
+                    realized.at(node) = completion;
+                    cause.at(node) = static_cast<int>(src);
+                }
             }
         }
-        return {std::move(realized), std::move(durations)};
+        return {std::move(realized), std::move(durations), std::move(cause)};
     }
 
     std::vector<Sample> run_many(const std::vector<Count> &seeds) const {

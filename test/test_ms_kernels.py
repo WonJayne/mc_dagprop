@@ -7,7 +7,7 @@ from random import Random
 
 import pytest
 
-from mc_dagprop import ms
+from mc_dagprop import EquivalenceDomainError, ms
 
 
 def test_wide_native_products_against_exact_joint_enumeration() -> None:
@@ -89,3 +89,28 @@ def test_native_sampling_repeated_laws_sparse_and_dense() -> None:
         registry.increment_pmf(ms.Activity(0, 1000, 2))
     with pytest.raises(ValueError):
         ms.DiscretePMF.dense(0, [-1])
+
+
+def test_causes_follow_last_equal_predecessor_and_release() -> None:
+    context = ms.PropagationContext(
+        [ms.Event(str(i), ms.EventTimestamp.window(t)) for i, t in enumerate([0, 0, 10, 21])],
+        {(0, 2): ms.Activity(0, 10, 0), (1, 2): ms.Activity(1, 10, 0), (2, 3): ms.Activity(2, 10, 0)},
+        [(2, [(0, 0), (1, 1)]), (3, [(2, 2)])],
+    )
+    mc = ms.MonteCarloPropagator.from_context(context, ms.DelayFamilyRegistry(), step_ms=1)
+    assert mc.node_count() == 4
+    assert mc.activity_count() == 3
+    assert mc.run(0).cause_event == (-1, -1, 1, -1)
+
+
+def test_explicit_shared_ancestry_check() -> None:
+    context = ms.PropagationContext(
+        [ms.Event(str(i), ms.EventTimestamp.window(0)) for i in range(5)],
+        {edge: ms.Activity(i, 1, int(i == 0)) for i, edge in enumerate([(0, 1), (1, 2), (1, 3), (2, 4), (3, 4)])},
+        [(1, [(0, 0)]), (2, [(1, 1)]), (3, [(1, 2)]), (4, [(2, 3), (3, 4)])],
+    )
+    registry = ms.DelayFamilyRegistry()
+    registry.add_empirical(1, [0, 1], [1, 1])
+    model = ms.AnalyticPropagator.from_context(context, registry, step_ms=1)
+    with pytest.raises(EquivalenceDomainError, match="shared stochastic ancestry"):
+        model.validate_equivalence_domain()

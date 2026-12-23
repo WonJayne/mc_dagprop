@@ -117,6 +117,7 @@ class AnalyticPropagator:
 class SimResult:
     realized: tuple[int, ...]
     durations: tuple[int, ...]
+    cause_event: tuple[int, ...]
 
 
 def _seed(seed: int) -> int:
@@ -128,6 +129,14 @@ def _seed(seed: int) -> int:
 @dataclass(frozen=True, slots=True)
 class MonteCarloPropagator:
     _sampler: _MillisecondSampler
+    _nodes: int
+    _edges: int
+
+    def node_count(self) -> int:
+        return self._nodes
+
+    def activity_count(self) -> int:
+        return self._edges
 
     @classmethod
     def from_context(
@@ -151,13 +160,15 @@ class MonteCarloPropagator:
                 plan.incoming,
                 [indices[law] for law in plan.increments],
                 inputs,
-            )
+            ),
+            len(context.events),
+            len(plan.increments),
         )
 
     def run(self, seed: int) -> SimResult:
-        realized, durations = self._sampler.run(_seed(seed))
-        return SimResult(tuple(realized), tuple(durations))
+        realized, durations, causes = self._sampler.run(_seed(seed))
+        return SimResult(tuple(realized), tuple(durations), tuple(causes))
 
     def run_many(self, seeds: Iterable[int]) -> tuple[SimResult, ...]:
         samples = self._sampler.run_many([_seed(seed) for seed in seeds])
-        return tuple(SimResult(tuple(r), tuple(d)) for r, d in samples)
+        return tuple(SimResult(tuple(r), tuple(d), tuple(c)) for r, d, c in samples)
