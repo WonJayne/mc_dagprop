@@ -1,7 +1,7 @@
 # mc_dagprop/monte_carlo/_core.pyi
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 
 import numpy as np
 from numpy._typing import NDArray
@@ -124,6 +124,7 @@ class MonteCarloPropagator:
 
 Simulator = MonteCarloPropagator
 
+def _ms_moment(weights: NDArray[np.uint64], times: NDArray[np.int64] | None) -> tuple[int, int]: ...
 def _ms_sparse_product(
     tx: NDArray[np.int64],
     a: NDArray[np.uint64],
@@ -136,6 +137,26 @@ def _ms_product(a: NDArray[np.uint64], b: NDArray[np.uint64], maximum: bool, off
 def _ms_product_block(
     a: NDArray[np.uint64], b: NDArray[np.uint64], maximum: bool, offset: int
 ) -> tuple[int, bytes]: ...
+
+class _MillisecondAnalyticPlan:
+    def __init__(
+        self,
+        step: int,
+        releases: Sequence[int],
+        latest: Sequence[int],
+        order: Sequence[int],
+        incoming: Sequence[Sequence[tuple[int, int]]],
+        edges: Sequence[int],
+        laws: Sequence[tuple[int, int, int, Sequence[int], NDArray[np.uint64]]],
+        lower: int,
+        upper: int,
+        compact: bool,
+    ) -> None: ...
+    def visit(
+        self,
+        selected: Sequence[int],
+        visitor: Callable[[int, int, int, bytes, bool, int, int | None, bytes, int, int, int], None],
+    ) -> None: ...
 
 class _MillisecondSampler:
     def __init__(

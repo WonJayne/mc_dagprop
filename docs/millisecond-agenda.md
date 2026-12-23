@@ -79,6 +79,37 @@ On the central bounded 1 ms case, physical counts across all events fell from 3,
 
 All 6,000 event fingerprints across the central 1 ms case, 100 ms control and fixed 1 ms stress case matched. The old and new builds agreed on 22,500 clipping cases across all boundary policies. All three bounded 1 ms profiles reproduced the analytical arrival metrics and sampled arrivals for both 10,000-seed blocks. No change to stochastic dependence policy or integer precision.
 
+### P4–P8 — native analytical execution
+
+Freeze P3 as the control. Use the same bounded Chur–Arosa graph, duration-dependent laws, 1 ms grid, one-hour upper REMOVE, presolve, explicit diamond acceptance and 128 arrivals. Keep private inputs and raw traces outside the repository.
+
+1. **P4.** Profile validation, allocation, accumulation, quotient extraction, remainder selection and packing inside the P3 extension. Check all event fingerprints before interpreting timings.
+2. **P5.** Compute statistics from physical blocks. Preserve conditional arrival statistics and unconditional pooling, including empty survivors. Separate scoring from traversal.
+3. **P6.** Optimize measured native bottlenecks, including reusable workspaces and short sparse increments. Compare paired runs and report regressions.
+4. **P7.** Share a Python-independent integer histogram core between products and the executor. Preserve checked time, logical support, deterministic remainder ties and integer losses.
+5. **P8.** Compile the presolved DAG for serial native execution behind the Python API. Support all results and last-use release for selected results. Compare against the reference traversal. Keep diagnostics in Python.
+
+Gate performance claims on exact event and loss comparisons at 1 ms, a 100 ms control, the fixed-delay REMOVE stress case and generic differential tests. Separate setup, execution, scoring and peak memory. Compare like retention policies. Parallel execution (P9) is deferred.
+
+### Native execution findings
+
+P4 used an isolated instrumented copy of P3 (`17fd18a`) with the same optimization flags. Every event fingerprint matched before interpreting the profile. Within 45.96 s of convolution including shifts, the measured phases were 19.28 s for largest-remainder selection, 12.75 s for accumulation, 4.48 s for division and indexing, 3.94 s for scratch allocation and initialization, 2.88 s for packing and 1.74 s for validation. These nested timings exclude scoring. The trace additionally spent 120.78 s on diagnostics. The diagnostic wall time is unsuitable as a speed baseline.
+
+P5 added [exact conditional statistics](milliseconds.md#analytical-execution-and-statistics) on physical counts. P6 groups large remainder sets by their high byte before exact selection, tiles shifted products and reuses scratch storage during traversal. P7 separates integer products, histogram representation and clipping from Python. P8 runs the retained edges in supplied order, releases intermediates at last use and exports requested events or metric results. Python retains model validation, presolve and a differential reference traversal. P9 remains deferred.
+
+[Native execution tests](../test/test_ms_native.py) compare against the original traversal across both dense and sparse inputs, all nine clipping policies, signed grids and checked overflow. [Rounding tests](../test/test_ms_selection.py) exercise both sides of the partition threshold and highly concentrated ties. [Statistics tests](../test/test_ms_statistics.py) cover the last quantum, negative times, empty results and exact rank boundaries.
+
+The final build matched the P3 presolve digests and all 6,000 event fingerprints. The fixed-delay control still had 1,061 events with upper REMOVE and 339 empty histograms. The central 1 ms profile had 47 warned merges and no observed removal. Its mean delay remained 90.889708 s and P95 remained 224.125 s.
+
+| Fresh processes on Windows x64, 1 ms | P3 last-use traversal and original scoring | P8 evaluate and exact block scoring |
+|---|---:|---:|
+| First pair, P3 first | 43.11 s | 15.47 s |
+| Second pair, P8 first | 38.18 s | 16.14 s |
+| Mean wall time | 40.65 s | 15.81 s |
+| Mean peak process working set | 285.8 MB | 194.3 MB |
+
+These two pairs show 2.57× throughput for the same 128-arrival task, combining kernel, traversal and scoring changes. Both sides release intermediates after final use. Timings exclude construction and fingerprinting. They do not estimate full-retention `run()` cost or isolate the effect of the language boundary. Reported statistics agree to within 1e-10 in their output units, with exact integer histograms, quantiles and losses. A shared host and two pairs limit generalization.
+
 ## Acceptance
 
 All changes stay on a work branch. Record test results, benchmark environment, outstanding constraints and follow-up decisions. No release or merge as part of this work.

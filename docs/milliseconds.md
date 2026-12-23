@@ -65,6 +65,37 @@ Clipping conserves the incoming count exactly across retained, underflow and ove
 
 Dense grids use a Python range for support and immutable uint64 counts. Read `pmf.values` as a sorted sequence of integer milliseconds. Depending on storage it can be a range, a tuple or a read-only memoryview over packed int64 timestamps. Use `tuple(pmf.values)` for an explicit copy. The native extension must be rebuilt when upgrading a source checkout. A complete inclusive hour at step_ms=1 takes 28,800,008 bytes for its weights. Construct it with `DiscretePMF.dense(origin_ms, counts, step_ms=1)` and register an extra-delay law with `registry.add_pmf(activity_type, law)`. Exact shifts share the buffer. The plan caches equivalent activity laws by type and base duration. Disjoint or irregular supports keep explicit times. Dense and sparse products share 128-bit accumulation and deterministic remainder selection. It is still quadratic for two wide dense supports. The native sampler draws uniformly over integer counts and caches cumulative weights. Seeds reproduce runs within this backend. They do not couple draws to the seconds backend.
 
+### Analytical execution and statistics
+
+`AnalyticPropagator.from_context` validates the grid, constructs the laws and applies presolve before compiling a serial C++ plan. Reuse the model for repeated runs with the same inputs. Rebuild it when the graph, distributions, grid or policies change.
+
+| Call | Output | Retention |
+|---|---|---|
+| `model.run()` | Tuple of all simulated events by original index | All returned distributions |
+| `model.run_selected(indices)` | Tuple of requested simulated events in request order | Selected results plus live intermediates |
+| `model.evaluate(indices, metric)` | Tuple of metric return values in request order | Metric results plus live intermediates |
+
+Indices are integers in the original context. Every mode processes the complete graph, including checks outside the selection. Duplicate indices reuse the same result. A callback receives the index and immutable clipped event once per distinct request, in topological order. An exception stops the traversal. Use a side-effect-free metric when partial callback effects would be undesirable. A metric retaining the PMF also retains its storage.
+
+```python
+from fractions import Fraction
+
+from mc_dagprop import ms
+
+
+def arrival(index: int, event: ms.SimulatedEvent) -> tuple[int, Fraction | None, int | None]:
+    pmf = event.pmf
+    return pmf.total_mass, pmf.conditional_mean_ms(), pmf.conditional_quantile_ms(Fraction(19, 20))
+
+
+# Given an analytical model and original arrival indices
+statistics = model.evaluate(arrival_indices, arrival)
+```
+
+The mean is an exact rational timestamp in milliseconds. Subtract the event release to report delay. Quantiles return the first tick whose cumulative surviving count reaches the requested fraction in (0, 1]. Both conditional statistics return `None` when no mass survives. `pmf.mass_before(t)` counts strictly earlier survivors and `inclusive=True` includes ties. For a strict late threshold, subtract the inclusive count from `total_mass`. These operations read physical blocks, including any interior zeros. No conditional operation changes the PMF.
+
+For an equally weighted pool of events, sum the unnormalized counts at matching delay ticks, then divide by total surviving counts. Use arbitrary-precision integers or checked wide accumulators across events. A uint64 accumulator can overflow on the second event. Averaging conditional means with equal weights is only equivalent when survival is the same for all inputs.
+
 ### Occupied intervals in dense products
 
 The dense logical grid is a range. Its physical representation is an offset and an immutable block of uint64 counts from the first positive tick to the last. Interior zeros remain in place. An empty distribution has an empty block and retains its logical grid. The native kernel validates both inputs and allocates wide accumulators only within the possible output interval. It trims the exterior zeros again after rounding.
@@ -81,7 +112,7 @@ The product target uses the original totals. Excluded bins have zero remainders 
 
 Direct `convolve` and `maximum` calls retain their structural support, including zero counts. Inside an analytical run, sparse products can omit exact zeros after integer rounding. There is no positive probability threshold. If a later addition might exceed the time range, the plan disables this compaction to preserve checked overflow. Compare results by positive time/count pairs, total mass and each local loss. Avoid relying on a particular number of zero bins.
 
-Sparse convolution merges sorted shifted supports. Sparse maximum walks the ordered union once. For a dense input and a shorter gapped increment, the engine can pad just the increment and skip zero shifts. For intermediate products a dense span costs one count per tick, while packed sparse storage costs one time and one count per atom. The engine chooses dense storage when it fits that payload budget. Sparse clipping finds the window by binary search, sums the discarded counts and inserts a bound only when needed for truncation. Redistribution and empty windows retain their existing fallback.
+Sparse convolution merges sorted shifted supports. Sparse maximum walks the ordered union once. For a dense input and a shorter gapped increment, native traversal accumulates nonzero shifts directly. The Python reference can pad just the increment and skip zero shifts. For intermediate products a dense span costs one count per tick, while packed sparse storage costs one time and one count per atom. The engine chooses dense storage when it fits that payload budget. Sparse clipping finds the window by binary search, sums the discarded counts and inserts a bound only when needed for truncation. Redistribution and empty windows retain their existing fallback.
 
 ### Reproducible checks
 

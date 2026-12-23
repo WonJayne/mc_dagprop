@@ -61,7 +61,10 @@ Weighted reduction removes redundant path constraints. Support analysis then pro
 | [Propagation plan and engines](../src/mc_dagprop/ms/_propagation.py) | Share law construction, select the engine, run in topological order and validate the comparison domain |
 | [Analytical presolve](../src/mc_dagprop/ms/_presolve.py) | Certify redundant arcs, propagate support and dependency sets, return original-index diagnostics |
 | [Integer PMFs](../src/mc_dagprop/ms/_pmf.py) | Maintain sparse or dense histograms, shifts, products, maxima, clipping and removed mass |
-| [Native extension](../src/mc_dagprop/monte_carlo/) | Supply sampling and dense integer product kernels |
+| [Native extension](../src/mc_dagprop/monte_carlo/) | Bind sampling, integer products and serial analytical execution to Python |
+| [Integer products](../src/mc_dagprop/monte_carlo/_ms_products.hpp) | Share wide accumulation, dense and sparse products, exact remainder selection and per-run scratch storage |
+| [Native histograms](../src/mc_dagprop/monte_carlo/_ms_histogram.hpp) | Preserve logical ranges, sparse ticks, clipped counts and local losses |
+| [Serial analytical plan](../src/mc_dagprop/monte_carlo/_ms_plan.hpp) | Traverse certified edges in order and release each predecessor at its final use |
 | [Seconds analytical API](../src/mc_dagprop/analytic/) | Preserve the existing interface and supply continuous distribution construction |
 
 ## 6. Runtime view
@@ -69,7 +72,7 @@ Weighted reduction removes redundant path constraints. Support analysis then pro
 1. **Compile.** Validate the graph, units and grid. Construct normalized delay laws, shift by minimum durations and retain the original activity indices.
 2. **Analyze.** Traverse the DAG in topological order. For each merge, search backwards for weighted witnesses. Evaluate the surviving time interval, dominance and dependence on the retained inputs. Release dependency sets after their last consumer.
 3. **Decide.** Inspect `PresolveReport`. An unresolved overlap raises `StochasticDiamondError` with the report. Explicit acceptance produces one `StochasticDiamondWarning`. The separate equivalence check still rejects unresolved overlap and checks bounds on the original graph.
-4. **Propagate.** Convolve each retained predecessor distribution with its increment. Take the maximum in supplied order. Apply clipping once at the event. Return every event's marginal and local losses.
+4. **Propagate.** Convolve each retained predecessor distribution with its increment. Take the maximum in supplied order. Apply clipping once at the event. Export all events, selected events or selected [metric results](milliseconds.md#analytical-execution-and-statistics). Native traversal releases the Python interpreter lock during arithmetic and reacquires it to export requested results. Each invocation owns its workspace and live histograms.
 5. **Sample independently.** Draw activity durations on the original DAG, reuse realized event times and preserve predecessor tie attribution. The sampler enforces releases. Latest times are metadata. To compare upper REMOVE, replay survival on sampled scenarios at every event.
 
 ## 7. Deployment view
@@ -119,6 +122,18 @@ Dense products separate the logical grid from the [occupied interval](millisecon
 
 ## 9. Architecture decisions
 
+### Native execution boundary
+
+The [P4–P8 agenda](millisecond-agenda.md#p4p8--native-analytical-execution) keeps graph validation, discrete law construction, presolve and the diamond decision in Python. A serial native executor receives the certified graph, ordered incoming edges, grid, time windows, policies and immutable increments. The sampler still uses the original graph. Moving a merge or a rounding step can change integer results.
+
+The full result contract retains all events in original index order. A selected evaluation may release each intermediate after its last consumer. It must still process the graph and preserve event losses. Summary statistics can consume occupied counts directly. Their normalization must never feed back into propagation. Full retention, last-use release and scoring have separate performance budgets. Parallel scheduling is outside this decision.
+
+The plan owns a validated copy of each distinct input law. Shifts can share count blocks. For an unchanged input block Python reuses the original read-only weights. Computed results are exported as immutable buffers independent of the scratch workspace. A callback may retain them. This copy costs memory at export but prevents a later product from mutating a prior result.
+
+Large products group remainders by their most significant byte. Groups above the cutoff receive their awards in full. Within the cutoff group the original exact order applies, including the earlier timestamp on ties. Highly concentrated remainders fall back to selection across the entire workspace. Grouping never discards low bits. The kernel processes shifted counts in tiles but rounds only once per product.
+
+### Modelling decisions
+
 | Decision | Reason and consequence |
 |---|---|
 | Keep railway rules upstream | Büker's operating assumptions require data outside the fixed graph. Generic presolve relies on support proofs. |
@@ -148,7 +163,10 @@ No production rewrite is enabled. The frozen case supplied no certified candidat
 | A shared removal remains after a reset | Reject in strict mode and warn on explicit acceptance |
 | Several inputs tie | Keep a witness and preserve Monte Carlo cause attribution on the original graph |
 | A grid or graph changes | Recompute certificates from the compiled positive support |
+| Selected analytical evaluation | Match full traversal for every requested index, preserve unselected overflow checks and release intermediates on completion or exceptions |
 | Comparing two engines | Use matching discrete laws, inspect the equivalence domain and replay relevant bounds before interpreting differences |
+
+The [native execution tests](../test/test_ms_native.py) compare serial execution with the Python reference across clipping policies and selections. The [performance record](millisecond-agenda.md#native-execution-findings) separates instrumented phase costs, exact differential checks and paired end-to-end runs. Use the same output retention contract on both sides of a comparison.
 
 The [presolve tests](../test/test_ms_presolve.py) exercise these contracts against small joint enumerations and path witnesses. The [kernel tests](../test/test_ms_kernels.py) check arithmetic, storage and sampling. The [sparse tests](../test/test_ms_sparse.py) check the native products against integer joint enumeration, including compact and direct execution, signed limits and loss policies. Measure performance separately from correctness. Record the graph version, laws, projection, grid, bounds, seeds, construction and run times, resource limits and incomplete cells.
 

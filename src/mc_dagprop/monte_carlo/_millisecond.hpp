@@ -1,56 +1,13 @@
 #pragma once
 
+#include "_ms_plan.hpp"
 #include <pybind11/numpy.h>
 #include <pybind11/stl.h>
-#include <algorithm>
-#include <cstdint>
-#include <limits>
-#include <numeric>
 #include <random>
-#include <stdexcept>
-#include <vector>
-#if defined(_MSC_VER) && defined(_M_X64)
-#include <intrin.h>
-#endif
 
 namespace millisecond {
 namespace py = pybind11;
-using Count = std::uint64_t;
-using Time = std::int64_t;
 using Array = py::array_t<Count, py::array::c_style>;
-constexpr Count unit = std::numeric_limits<Count>::max();
-
-// Nonnegative terms sum to at most UNIT^2, including all buckets.
-struct Wide {
-    Count lo = 0, hi = 0;
-
-    void add_product(Count x, Count y) {
-        Count high, low;
-#if defined(_MSC_VER) && defined(_M_X64)
-        low = _umul128(x, y, &high);
-#elif defined(__SIZEOF_INT128__)
-        auto product = static_cast<unsigned __int128>(x) * y;
-        low = static_cast<Count>(product);
-        high = static_cast<Count>(product >> 64);
-#else
-        constexpr Count mask = 0xffffffff;
-        Count a = (x & mask) * (y & mask);
-        Count b = (x >> 32) * (y & mask) + (a >> 32);
-        Count c = (x & mask) * (y >> 32) + (b & mask);
-        low = (c << 32) | (a & mask);
-        high = (x >> 32) * (y >> 32) + (b >> 32) + (c >> 32);
-#endif
-        lo += low;
-        hi += high + (lo < low);
-    }
-
-    std::pair<Count,Count> divide() const {
-        // hi * 2^64 + lo = hi * UNIT + hi + lo. Fold the carry once.
-        Count remainder = hi + lo;
-        bool carry = remainder < lo || remainder == unit;
-        return {hi + carry, remainder + carry};
-    }
-};
 
 inline Count total(const Array &a) {
     if (a.ndim() != 1 || !a.size() || reinterpret_cast<std::uintptr_t>(a.data()) % alignof(Count))
@@ -62,82 +19,6 @@ inline Count total(const Array &a) {
         sum += value;
     }
     return sum;
-}
-
-// Zero products have zero remainder and never win an award. Translating
-// all remaining indices equally preserves timestamp order for ties.
-inline Array round_bins(std::vector<Wide> &bins, Wide mass,
-                        std::size_t leading = 0, std::size_t trailing = 0) {
-    auto [whole, fraction] = mass.divide();
-    Count target = whole + (fraction > unit/2);
-    std::size_t size = bins.size();
-    Array output(leading + size + trailing);
-    auto *counts = output.mutable_data() + leading;
-    std::fill_n(output.mutable_data(), leading, Count{0});
-    std::fill_n(counts + size, trailing, Count{0});
-    for (std::size_t i=0; i<size; ++i) {
-        auto [count, rem] = bins[i].divide();
-        counts[i] = count;
-        target -= count;
-        bins[i] = {rem, i};
-    }
-    if (target > size) throw std::logic_error("integer rounding invariant failed");
-    if (target) {
-        std::nth_element(bins.begin(), bins.begin()+target, bins.end(), [](Wide a, Wide b) {
-            return a.lo == b.lo ? a.hi < b.hi : a.lo > b.lo;
-        });
-        for (std::size_t i=0; i<target; ++i) ++counts[bins[i].hi];
-    }
-    return output;
-}
-
-// Half-open occupied interval in the common grid. The input has already
-// been validated and has positive mass, so both scans have a sentinel.
-struct Occupied {
-    const Count *data;
-    std::size_t first, end;
-
-    Occupied(const Array &input, std::size_t offset)
-        : data(input.data()), first(offset), end(offset + input.size()) {
-        while (!*data) { ++data; ++first; }
-        while (!data[size()-1]) --end;
-    }
-
-    std::size_t size() const { return end - first; }
-
-    Count before(std::size_t tick) const {
-        return std::accumulate(data, data + (std::min(tick, end) - first), Count{0});
-    }
-};
-
-inline Array occupied_product(Occupied x, Occupied y, Wide mass, bool maximum,
-                              std::size_t leading, std::size_t trailing) {
-    const auto first = maximum ? std::max(x.first, y.first) : x.first + y.first;
-    const auto end = maximum ? std::max(x.end, y.end) : x.end + y.end - 1;
-    std::vector<Wide> bins(end - first);
-    if (maximum) {
-        // Earlier ticks cannot be a maximum, but their cumulative mass
-        // still multiplies the other arm, including after REMOVE.
-        Count left = x.before(first), right = y.before(first);
-        for (std::size_t i=first; i<end; ++i) {
-            Count u = i<x.end ? x.data[i-x.first] : 0;
-            Count v = i<y.end ? y.data[i-y.first] : 0;
-            right += v;
-            bins[i-first].add_product(u, right);
-            bins[i-first].add_product(v, left);
-            left += u;
-        }
-    } else {
-        // Preserve the outer operand chosen by the dense dispatcher.
-        // A short gapped law may be wider than the trimmed parent. Its
-        // empty shifts must still skip entire passes over the parent.
-        for (std::size_t i=0; i<x.size(); ++i) {
-            if (!x.data[i]) continue;
-            for (std::size_t j=0; j<y.size(); ++j)
-                bins[i+j].add_product(x.data[i], y.data[j]);
-        }
-    }
-    return round_bins(bins, mass, leading, trailing);
 }
 
 inline Array product(const Array &a, const Array &b, bool maximum, std::size_t offset) {
@@ -152,11 +33,18 @@ inline Array product(const Array &a, const Array &b, bool maximum, std::size_t o
     }
     Wide mass;
     mass.add_product(left_mass, right_mass);
-    Occupied x(a, 0), y(b, offset);
+    Occupied x({a.data(), std::size_t(a.size())}, 0), y({b.data(), std::size_t(b.size())}, offset);
     if (!maximum && n > m) std::swap(x,y);
     const auto first = maximum ? std::max(x.first, y.first) : x.first + y.first;
     const auto end = maximum ? std::max(x.end, y.end) : x.end + y.end - 1;
-    return occupied_product(x, y, mass, maximum, first, size-end);
+    Workspace work;
+    auto rounded = occupied_product(x, y, mass, maximum, work);
+    Array result(size);
+    auto *out = result.mutable_data();
+    std::fill_n(out, first, Count{0});
+    std::copy(rounded.begin(), rounded.end(), out + first);
+    std::fill_n(out + end, size - end, Count{0});
+    return result;
 }
 
 // Physical blocks can be disjoint even if their logical grids overlap.
@@ -170,9 +58,10 @@ inline std::pair<std::size_t, py::bytes> product_block(
     if (!left_mass || !right_mass) return {0, py::bytes("")};
     Wide mass;
     mass.add_product(left_mass, right_mass);
-    Occupied x(a, 0), y(b, offset);
+    Occupied x({a.data(), std::size_t(a.size())}, 0), y({b.data(), std::size_t(b.size())}, offset);
     const auto first = maximum ? std::max(x.first, y.first) : x.first + y.first;
-    Array rounded = occupied_product(x, y, mass, maximum, 0, 0);
+    Workspace work;
+    auto rounded = occupied_product(x, y, mass, maximum, work);
     const auto *counts = rounded.data();
     std::size_t begin = 0, end = rounded.size();
     while (begin < end && !counts[begin]) ++begin;
@@ -182,8 +71,6 @@ inline std::pair<std::size_t, py::bytes> product_block(
                                      (end - begin) * sizeof(Count))};
 }
 
-using Incoming = std::vector<std::vector<std::pair<std::size_t,std::size_t>>>;
-using Times = std::vector<Time>;
 using Sample = std::tuple<Times, Times, std::vector<int>>;
 
 using TimeArray = py::array_t<Time, py::array::c_style>;
@@ -198,94 +85,80 @@ inline const Time* checked_times(const TimeArray &times, const Array &weights) {
     return p;
 }
 
-inline Time checked_sum(Time a, Time b) {
-    if ((b > 0 && a > std::numeric_limits<Time>::max() - b) ||
-        (b < 0 && a < std::numeric_limits<Time>::min() - b))
-        throw std::overflow_error("millisecond time outside signed 64-bit range");
-    return a + b;
+// Unsigned offsets from the first stored tick cover the full signed time range.
+// Sum of products is at most UNIT squared. Dense offsets are in grid units.
+inline std::pair<Count, Count> moment(const Array &weights, const std::optional<TimeArray> &times) {
+    total(weights);
+    const Time *ticks = times ? checked_times(*times, weights) : nullptr;
+    Wide sum;
+    for (py::ssize_t i = 1; i < weights.size(); ++i) {
+        Count offset = ticks ? Count(ticks[i]) - Count(ticks[0]) : Count(i);
+        sum.add_product(offset, weights.data()[i]);
+    }
+    return {sum.hi, sum.lo};
 }
 
-// The two input supports are sorted. Merge their union for maximum or
-// merge one shifted copy of the longer support per atom of the shorter law.
 inline std::pair<TimeArray, Array> sparse_product(
     const TimeArray &tx, const Array &a, const TimeArray &ty, const Array &b,
     bool maximum, bool compact) {
     Wide mass;
     mass.add_product(total(a), total(b));
     const auto *u = checked_times(tx, a), *v = checked_times(ty, b);
-    const auto *x = a.data(), *y = b.data();
-    std::size_t n = a.size(), m = b.size();
-    Times times;
-    std::vector<Wide> bins;
-    times.reserve(n + m);
-    bins.reserve(n + m);
-    if (maximum) {
-        Count left = 0, right = 0;
-        std::size_t i = 0, j = 0;
-        while (i < n || j < m) {
-            Time t = j == m || (i < n && u[i] < v[j]) ? u[i] : v[j];
-            Count p = i < n && u[i] == t ? x[i++] : 0;
-            Count q = j < m && v[j] == t ? y[j++] : 0;
-            right += q;
-            Wide value;
-            value.add_product(p, right);
-            value.add_product(q, left);
-            left += p;
-            times.push_back(t);
-            bins.push_back(value);
-        }
-    } else {
-        // Check both extrema even if their counts are zero.
-        checked_sum(u[0], v[0]);
-        checked_sum(u[n-1], v[m-1]);
-        if (n > m) {
-            std::swap(n,m);
-            std::swap(x,y);
-            std::swap(u,v);
-        }
-        struct Cursor { Time time; std::size_t i, j; };
-        auto later = [](const Cursor &a, const Cursor &b) { return a.time > b.time; };
-        std::vector<Cursor> queue;
-        queue.reserve(n);
-        for (std::size_t i=0; i<n; ++i)
-            if (!compact || x[i]) queue.push_back({u[i]+v[0], i, 0});
-        std::make_heap(queue.begin(), queue.end(), later);
-        while (!queue.empty()) {
-            std::pop_heap(queue.begin(), queue.end(), later);
-            Cursor c = queue.back();
-            queue.pop_back();
-            if (times.empty() || times.back() != c.time) {
-                times.push_back(c.time);
-                bins.emplace_back();
-            }
-            bins.back().add_product(x[c.i], y[c.j]);
-            if (++c.j < m) {
-                c.time = u[c.i] + v[c.j];
-                queue.push_back(c);
-                std::push_heap(queue.begin(), queue.end(), later);
-            }
+    Workspace work;
+    auto [times, counts] = sparse_counts(u, a.data(), a.size(), v, b.data(), b.size(),
+                                         mass, maximum, compact, work);
+    return {TimeArray(times.size(), times.data()), Array(counts.size(), counts.data())};
+}
+
+using Increment = std::tuple<Time, Time, std::size_t, Times, Array>;
+
+inline AnalyticPlan compile_plan(Time step, Times releases, Times latest,
+                                 std::vector<std::size_t> order, Incoming incoming,
+                                 std::vector<std::size_t> edges, const std::vector<Increment> &inputs,
+                                 int lower, int upper, bool compact) {
+    if (step <= 0) throw std::invalid_argument("invalid grid");
+    std::vector<Histogram> laws;
+    laws.reserve(inputs.size());
+    for (const auto &[first, last, offset, sparse, weights] : inputs) {
+        if (first < 0 || last < first || first % step || last % step || total(weights) != unit)
+            throw std::invalid_argument("invalid increment distribution");
+        Counts counts(weights.data(), weights.data() + weights.size());
+        if (sparse.empty()) {
+            auto span = std::size_t((last - first) / step);
+            if (offset > span || counts.size() - 1 > span - offset)
+                throw std::invalid_argument("invalid block extent");
+            laws.push_back(Histogram::block(first, last, offset, std::move(counts), unit));
+        } else {
+            if (offset || sparse.size() != counts.size() || sparse.front() != first || sparse.back() != last)
+                throw std::invalid_argument("inconsistent sparse support");
+            for (std::size_t i = 0; i < sparse.size(); ++i)
+                if (sparse[i] % step || (i && sparse[i] <= sparse[i - 1]))
+                    throw std::invalid_argument("invalid sparse ticks");
+            laws.push_back(Histogram::atoms(sparse, std::move(counts), unit, false));
         }
     }
-    Array counts = round_bins(bins, mass);
-    if (compact) {
-        // Remove only exact zeros AFTER all products and largest remainders.
-        auto *p = counts.mutable_data();
-        std::size_t kept = 0;
-        for (std::size_t i=0; i<times.size(); ++i) {
-            if (!p[i]) continue;
-            times[kept] = times[i];
-            p[kept++] = p[i];
-        }
-        if (!kept) {
-            times.assign(1, maximum ? std::max(u[0], v[0]) : u[0]+v[0]);
-            counts = Array(1);
-            counts.mutable_data()[0] = 0;
-        } else if (kept < times.size()) {
-            times.resize(kept);
-            counts.resize({static_cast<py::ssize_t>(kept)});
-        }
-    }
-    return {TimeArray(times.size(), times.data()), counts};
+    for (std::size_t i = 0; i < edges.size(); ++i)
+        laws.at(edges[i]).input_edge = i;
+    return AnalyticPlan(step, std::move(releases), std::move(latest), std::move(order),
+                        std::move(incoming), std::move(edges), std::move(laws), lower, upper, compact);
+}
+
+template<class T>
+inline py::bytes immutable_copy(const std::vector<T> &values) {
+    if (values.empty()) return py::bytes("");
+    return py::bytes(reinterpret_cast<const char *>(values.data()), values.size() * sizeof(T));
+}
+
+inline void visit_plan(const AnalyticPlan &plan, const std::vector<std::size_t> &selected,
+                       const py::function &visitor) {
+    py::gil_scoped_release release;
+    plan.visit(selected, [&](std::size_t index, const EventResult &event) {
+        py::gil_scoped_acquire acquire;
+        const auto &h = event.pmf;
+        visitor(index, h.first, h.last, immutable_copy(h.sparse), h.packed, h.offset,
+                h.input_edge, h.input_edge ? py::bytes("") : immutable_copy(*h.weights),
+                h.mass, event.below, event.above);
+    });
 }
 
 struct Law {
@@ -359,6 +232,10 @@ public:
 };
 
 inline void bind(py::module_ &m) {
+    py::class_<AnalyticPlan>(m, "_MillisecondAnalyticPlan")
+        .def(py::init(&compile_plan))
+        .def("visit", &visit_plan);
+    m.def("_ms_moment", &moment);
     m.def("_ms_product", &product);
     m.def("_ms_product_block", &product_block);
     m.def("_ms_sparse_product", &sparse_product);

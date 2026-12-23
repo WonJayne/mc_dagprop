@@ -13,7 +13,7 @@ import numpy.typing as npt
 
 from mc_dagprop._mass import allocate
 from mc_dagprop.analytic import OverflowRule, UnderflowRule
-from mc_dagprop.monte_carlo._core import _ms_product_block, _ms_sparse_product
+from mc_dagprop.monte_carlo._core import _ms_moment, _ms_product_block, _ms_sparse_product
 
 UNIT = (1 << 64) - 1
 MAX_TIME = (1 << 63) - 1
@@ -180,6 +180,32 @@ class DiscretePMF:
 
     def counts(self) -> list[int]:
         return cast(list[int], self.weights.tolist())
+
+    def mass_before(self, timestamp_ms: int, *, inclusive: bool = False) -> int:
+        """Return surviving integer counts before a time, optionally including ties."""
+        search = bisect_right if inclusive else bisect_left
+        end = search(self.stored_values, time_ms(timestamp_ms))
+        return int(self._weights[:end].sum(dtype=np.uint64))
+
+    def conditional_mean_ms(self) -> Fraction | None:
+        """Exact mean timestamp in milliseconds given survival, or None for zero mass."""
+        if not self.total_mass:
+            return None
+        ticks = self.stored_values
+        sparse = None if isinstance(ticks, range) else self._times(stored=True)
+        high, low = _ms_moment(self._weights, sparse)
+        scale = self.step_ms if sparse is None else 1
+        return ticks[0] + Fraction(((high << 64) + low) * scale, self.total_mass)
+
+    def conditional_quantile_ms(self, probability: Fraction) -> int | None:
+        """First surviving tick reaching an exact fraction in (0, 1], or None if empty."""
+        if not isinstance(probability, Fraction) or not 0 < probability <= 1:
+            raise ValueError("expected a Fraction in (0, 1]")
+        if not self.total_mass:
+            return None
+        rank = -(-self.total_mass * probability.numerator // probability.denominator)
+        cumulative = self._weights.cumsum(dtype=np.uint64)
+        return self.stored_values[int(cumulative.searchsorted(np.uint64(rank)))]
 
     def shift(self, delta_ms: int) -> DiscretePMF:
         delta = time_ms(delta_ms, self.step_ms)

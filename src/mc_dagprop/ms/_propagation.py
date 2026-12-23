@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import warnings
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Self
+
+import numpy as np
 
 from mc_dagprop.analytic import OverflowRule, UnderflowRule
 from mc_dagprop.analytic.distributions import ContinuousQuantization
 from mc_dagprop.frontend import EquivalenceDomainError
-from mc_dagprop.monte_carlo._core import _MillisecondSampler
+from mc_dagprop.monte_carlo._core import _MillisecondAnalyticPlan, _MillisecondSampler
 
 from ._model import DelayFamilyRegistry, Predecessors, PropagationContext
 from ._pmf import MAX_TIME, UNIT, DiscretePMF, SimulatedEvent, grid, integer, time_ms
@@ -63,6 +65,8 @@ class _Plan:
 
 @dataclass(frozen=True, slots=True)
 class AnalyticPropagator:
+    """Serial analytical execution on the certified graph, with immutable integer results."""
+
     _plan: _Plan
     underflow_rule: UnderflowRule
     overflow_rule: OverflowRule
@@ -70,6 +74,7 @@ class AnalyticPropagator:
     _incoming: tuple[Predecessors, ...]
     _limits: SupportLimits
     _compact: bool
+    _native: _MillisecondAnalyticPlan
 
     @classmethod
     def from_context(
@@ -117,9 +122,84 @@ class AnalyticPropagator:
             for preds in incoming
             for s, e in preds
         )
-        return cls(plan, underflow_rule, overflow_rule, report, incoming, limits, compact)
+        indices = {law: i for i, law in enumerate(dict.fromkeys(plan.increments))}
+        inputs = [
+            (
+                law.values[0],
+                law.values[-1],
+                law._start,
+                () if isinstance(law.values, range) else tuple(law.values),
+                law.stored_weights,
+            )
+            for law in indices
+        ]
+        native = _MillisecondAnalyticPlan(
+            step_ms,
+            [event.timestamp.earliest for event in context.events],
+            [event.timestamp.latest for event in context.events],
+            context.order,
+            incoming,
+            [indices[law] for law in plan.increments],
+            inputs,
+            int(underflow_rule),
+            int(overflow_rule),
+            compact,
+        )
+        return cls(plan, underflow_rule, overflow_rule, report, incoming, limits, compact, native)
 
     def run(self) -> tuple[SimulatedEvent, ...]:
+        """Return every clipped marginal and its local losses in original event index order."""
+        return self.run_selected(range(len(self._plan.context.events)))
+
+    def run_selected(self, event_ids: Iterable[int]) -> tuple[SimulatedEvent, ...]:
+        """Return only the requested event indices, in request order including duplicates."""
+        return self.evaluate(event_ids, lambda _index, event: event)
+
+    def evaluate[T](self, event_ids: Iterable[int], metric: Callable[[int, SimulatedEvent], T]) -> tuple[T, ...]:
+        """Apply metric(index, event) once per selected index in topological order.
+
+        Return values in request order. The full graph executes even for an empty
+        request. Only returned or explicitly retained results outlive traversal.
+        """
+        if not callable(metric):
+            raise TypeError("expected a callable metric")
+        indices = tuple(integer(i) for i in event_ids)
+        if any(not 0 <= i < len(self._plan.context.events) for i in indices):
+            raise IndexError("event index outside graph")
+        step = self._plan.step_ms
+        results: dict[int, T] = {}
+
+        def collect(
+            index: int,
+            first: int,
+            last: int,
+            times: bytes,
+            packed: bool,
+            offset: int,
+            input_edge: int | None,
+            block: bytes,
+            mass: int,
+            below: int,
+            above: int,
+        ) -> None:
+            support: range | tuple[int, ...] | bytes
+            if times:
+                support = times if packed else tuple(memoryview(times).cast("q"))
+            else:
+                support = range(first, last + step, step)
+            weights = (
+                self._plan.increments[input_edge].stored_weights
+                if input_edge is not None
+                else np.frombuffer(block, dtype=np.uint64)
+            )
+            pmf = DiscretePMF._canonical(support, weights, step, mass, offset)
+            results[index] = metric(index, SimulatedEvent(pmf, below, above))
+
+        self._native.visit(indices, collect)
+        return tuple(results[i] for i in indices)
+
+    def _run_reference(self) -> tuple[SimulatedEvent, ...]:
+        """Reference traversal for differential checks against the public PMF operations."""
         plan = self._plan
         compact = self._compact
         results: dict[int, SimulatedEvent] = {}
