@@ -110,19 +110,8 @@ struct Occupied {
     }
 };
 
-inline Array product(const Array &a, const Array &b, bool maximum, std::size_t offset) {
-    const Count left_mass = total(a), right_mass = total(b);
-    std::size_t n = a.size(), m = b.size();
-    if (offset > n || (!maximum && offset)) throw std::invalid_argument("invalid overlap");
-    const std::size_t size = maximum ? std::max(n, m+offset) : n+m-1;
-    if (!left_mass || !right_mass) {
-        Array zeros(size);
-        std::fill_n(zeros.mutable_data(), size, Count{0});
-        return zeros;
-    }
-    Wide mass;
-    mass.add_product(left_mass, right_mass);
-    Occupied x(a, 0), y(b, offset);
+inline Array occupied_product(Occupied x, Occupied y, Wide mass, bool maximum,
+                              std::size_t leading, std::size_t trailing) {
     const auto first = maximum ? std::max(x.first, y.first) : x.first + y.first;
     const auto end = maximum ? std::max(x.end, y.end) : x.end + y.end - 1;
     std::vector<Wide> bins(end - first);
@@ -142,14 +131,55 @@ inline Array product(const Array &a, const Array &b, bool maximum, std::size_t o
         // Preserve the outer operand chosen by the dense dispatcher.
         // A short gapped law may be wider than the trimmed parent. Its
         // empty shifts must still skip entire passes over the parent.
-        if (n > m) std::swap(x,y);
         for (std::size_t i=0; i<x.size(); ++i) {
             if (!x.data[i]) continue;
             for (std::size_t j=0; j<y.size(); ++j)
                 bins[i+j].add_product(x.data[i], y.data[j]);
         }
     }
-    return round_bins(bins, mass, first, size-end);
+    return round_bins(bins, mass, leading, trailing);
+}
+
+inline Array product(const Array &a, const Array &b, bool maximum, std::size_t offset) {
+    const Count left_mass = total(a), right_mass = total(b);
+    const std::size_t n = a.size(), m = b.size();
+    if (offset > n || (!maximum && offset)) throw std::invalid_argument("invalid overlap");
+    const std::size_t size = maximum ? std::max(n, m+offset) : n+m-1;
+    if (!left_mass || !right_mass) {
+        Array zeros(size);
+        std::fill_n(zeros.mutable_data(), size, Count{0});
+        return zeros;
+    }
+    Wide mass;
+    mass.add_product(left_mass, right_mass);
+    Occupied x(a, 0), y(b, offset);
+    if (!maximum && n > m) std::swap(x,y);
+    const auto first = maximum ? std::max(x.first, y.first) : x.first + y.first;
+    const auto end = maximum ? std::max(x.end, y.end) : x.end + y.end - 1;
+    return occupied_product(x, y, mass, maximum, first, size-end);
+}
+
+// Physical blocks can be disjoint even if their logical grids overlap.
+// Offsets are relative to the earlier block. Return only immutable occupied
+// counts, including interior gaps, after the shared integer rounding pass.
+inline std::pair<std::size_t, py::bytes> product_block(
+    const Array &a, const Array &b, bool maximum, std::size_t offset) {
+    const Count left_mass = total(a), right_mass = total(b);
+    if ((!maximum && offset) || offset > std::size_t(std::numeric_limits<py::ssize_t>::max() - b.size()))
+        throw std::invalid_argument("invalid block offset");
+    if (!left_mass || !right_mass) return {0, py::bytes("")};
+    Wide mass;
+    mass.add_product(left_mass, right_mass);
+    Occupied x(a, 0), y(b, offset);
+    const auto first = maximum ? std::max(x.first, y.first) : x.first + y.first;
+    Array rounded = occupied_product(x, y, mass, maximum, 0, 0);
+    const auto *counts = rounded.data();
+    std::size_t begin = 0, end = rounded.size();
+    while (begin < end && !counts[begin]) ++begin;
+    if (begin == end) return {0, py::bytes("")};
+    while (!counts[end-1]) --end;
+    return {first + begin, py::bytes(reinterpret_cast<const char *>(counts + begin),
+                                     (end - begin) * sizeof(Count))};
 }
 
 using Incoming = std::vector<std::vector<std::pair<std::size_t,std::size_t>>>;
@@ -330,6 +360,7 @@ public:
 
 inline void bind(py::module_ &m) {
     m.def("_ms_product", &product);
+    m.def("_ms_product_block", &product_block);
     m.def("_ms_sparse_product", &sparse_product);
     py::class_<Sampler>(m,"_MillisecondSampler")
         .def(py::init<Times,std::vector<std::size_t>,Incoming,std::vector<std::size_t>,const std::vector<Sampler::Input>&>())

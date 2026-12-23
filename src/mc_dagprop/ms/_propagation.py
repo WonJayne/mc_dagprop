@@ -190,7 +190,12 @@ class MonteCarloPropagator:
         plan = _Plan(context, registry, step_ms, quantization)
         indices = {law: i for i, law in enumerate(dict.fromkeys(plan.increments))}
         inputs = [
-            (law.values[0], step_ms, () if isinstance(law.values, range) else law.values, law.weights)
+            (
+                law.stored_values[0],
+                step_ms,
+                () if isinstance(law.stored_values, range) else law.stored_values,
+                law.stored_weights,
+            )
             for law in indices
         ]
         return cls(

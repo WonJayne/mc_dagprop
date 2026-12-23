@@ -23,22 +23,23 @@ def benchmark(step: int, events: int = 40, repeats: int = 3, *, empirical: bool 
     build = perf_counter() - start
     if repeats < 1:
         raise ValueError("expected at least one repeat")
-    stored = 0
+    logical = stored = 0
     durations = []
     for _ in range(repeats):
         start = perf_counter()
         result = model.run()
         durations.append(perf_counter() - start)
         surviving = ms.UNIT
-        stored = 0
+        logical = stored = 0
         for event in result:
             surviving -= event.overflow
             assert event.pmf.total_mass == surviving
-            stored += len(event.pmf.values)
+            logical += len(event.pmf.values)
+            stored += len(event.pmf.stored_weights)
         del result
     profile = "empirical" if empirical else "exponential"
     print(
-        f"{profile} | {step} ms | {events} events | {stored} bins | build {build:.6f} s | "
+        f"{profile} | {step} ms | {events} events | {stored} stored / {logical} logical bins | build {build:.6f} s | "
         f"median run {median(durations):.6f} s",
         flush=True,
     )

@@ -133,6 +133,9 @@ def _ms_sparse_product(
     compact: bool,
 ) -> tuple[NDArray[np.int64], NDArray[np.uint64]]: ...
 def _ms_product(a: NDArray[np.uint64], b: NDArray[np.uint64], maximum: bool, offset: int) -> NDArray[np.uint64]: ...
+def _ms_product_block(
+    a: NDArray[np.uint64], b: NDArray[np.uint64], maximum: bool, offset: int
+) -> tuple[int, bytes]: ...
 
 class _MillisecondSampler:
     def __init__(

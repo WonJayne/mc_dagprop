@@ -13,7 +13,7 @@ import numpy.typing as npt
 
 from mc_dagprop._mass import allocate
 from mc_dagprop.analytic import OverflowRule, UnderflowRule
-from mc_dagprop.monte_carlo._core import _ms_product, _ms_sparse_product
+from mc_dagprop.monte_carlo._core import _ms_product_block, _ms_sparse_product
 
 UNIT = (1 << 64) - 1
 MAX_TIME = (1 << 63) - 1
@@ -67,7 +67,8 @@ class DiscretePMF:
     """Immutable, sorted histogram. Counts may sum to less than UNIT after removal."""
 
     _values: _Support
-    weights: Weights
+    _weights: Weights
+    _start: int
     step_ms: int
     total_mass: int
 
@@ -86,24 +87,60 @@ class DiscretePMF:
         counts = np.fromiter((bins[t] for t in support), dtype=np.uint64)
         compact = range(support[0], support[-1] + step, step)
         dense = support[-1] - support[0] == step * (len(support) - 1)
-        object.__setattr__(self, "_values", compact if dense else support)
-        object.__setattr__(self, "weights", np.frombuffer(counts.tobytes(), dtype=np.uint64))
-        object.__setattr__(self, "step_ms", step)
-        object.__setattr__(self, "total_mass", total)
+        self._initialize(compact if dense else support, counts, step, total, 0)
 
     @property
     def values(self) -> range | tuple[int, ...] | memoryview:
         """Sorted integer ticks. Each packed view can be released independently."""
         return memoryview(self._values).cast("q") if isinstance(self._values, bytes) else self._values
 
+    @property
+    def stored_values(self) -> range | tuple[int, ...] | memoryview:
+        """Ticks aligned with stored_weights, excluding implicit dense padding."""
+        if isinstance(self._values, range):
+            return self._values[self._start : self._start + len(self._weights)]
+        return self.values
+
+    @property
+    def stored_weights(self) -> Weights:
+        """Read-only physical counts. A fully removed dense PMF stores no counts."""
+        return self._weights
+
+    @property
+    def weights(self) -> Weights:
+        """Read-only counts aligned with values. Expand implicit zeros only on request."""
+        if len(self._weights) == len(self.values):
+            return self._weights
+        size = self._weights.itemsize
+        trailing = len(self.values) - self._start - len(self._weights)
+        padded = b"".join((bytes(self._start * size), self._weights, bytes(trailing * size)))
+        return np.frombuffer(padded, dtype=np.uint64)
+
+    def _initialize(self, support: _Support, weights: Weights, step: int, total: int, start: int) -> None:
+        if isinstance(support, range):
+            if not total:
+                weights = np.frombuffer(b"", dtype=np.uint64)
+                start = 0
+            elif not weights[0] or not weights[-1]:
+                occupied = weights != 0
+                first = int(occupied.argmax())
+                end = len(weights) - int(occupied[::-1].argmax())
+                start += first
+                # Copy the interval so a small slice never pins a large padded buffer.
+                weights = np.frombuffer(weights[first:end].tobytes(), dtype=np.uint64)
+        if weights.flags.writeable:
+            weights = np.frombuffer(weights.tobytes(), dtype=np.uint64)
+        object.__setattr__(self, "_values", support)
+        object.__setattr__(self, "_weights", weights)
+        object.__setattr__(self, "_start", start)
+        object.__setattr__(self, "step_ms", step)
+        object.__setattr__(self, "total_mass", total)
+
     @classmethod
-    def _canonical(cls, support: _Support, weights: Weights, step: int, total: int) -> DiscretePMF:
-        """Use only for internal operations on validated, immutable buffers."""
+    def _canonical(cls, support: _Support, weights: Weights, step: int, total: int, start: int = 0) -> DiscretePMF:
+        """Construct from validated counts at a logical tick offset."""
         result = object.__new__(cls)
-        object.__setattr__(result, "_values", support)
-        object.__setattr__(result, "weights", weights)
-        object.__setattr__(result, "step_ms", step)
-        object.__setattr__(result, "total_mass", total)
+        result._initialize(support, weights, step, total, start)
         return result
 
     @classmethod
@@ -124,9 +161,7 @@ class DiscretePMF:
         if not array.size:
             raise ValueError("empty histogram")
         end = time_ms(origin + (len(array) - 1) * step_ms)
-        return cls._canonical(
-            range(origin, end + step_ms, step_ms), np.frombuffer(array.tobytes(), dtype=np.uint64), step_ms, total
-        )
+        return cls._canonical(range(origin, end + step_ms, step_ms), array, step_ms, total)
 
     @classmethod
     def delta(cls, value: int, step_ms: int = 1000) -> DiscretePMF:
@@ -157,23 +192,54 @@ class DiscretePMF:
             support = (self._times() + delta).tobytes()
         else:
             support = tuple(t + delta for t in self._values)
-        return self._canonical(support, self.weights, self.step_ms, self.total_mass)
+        return self._canonical(support, self._weights, self.step_ms, self.total_mass, self._start)
 
     def _dense_product(self, other: DiscretePMF, origin: int, maximum: bool, offset: int = 0) -> DiscretePMF:
-        counts = _ms_product(self.weights, other.weights, maximum, offset)
+        n, m = len(self.values), len(other.values)
+        length = max(n, offset + m) if maximum else n + m - 1
+        support = range(origin, origin + length * self.step_ms, self.step_ms)
         total = (self.total_mass * other.total_mass + UNIT // 2) // UNIT
-        support = range(origin, origin + len(counts) * self.step_ms, self.step_ms)
-        return self._canonical(support, np.frombuffer(counts.tobytes(), dtype=np.uint64), self.step_ms, total)
+        if not total:
+            return self._canonical(support, np.frombuffer(b"", dtype=np.uint64), self.step_ms, 0)
+        a, b = self._weights, other._weights
+        if maximum:
+            left, right = self._start, offset + other._start
+            if left > right:
+                a, b = b, a
+            start, offset = min(left, right), abs(left - right)
+        else:
+            start = self._start + other._start
+            if n > m:
+                a, b = b, a
+        skip, block = _ms_product_block(a, b, maximum, offset)
+        return self._canonical(support, np.frombuffer(block, dtype=np.uint64), self.step_ms, total, start + skip)
 
-    def _times(self) -> npt.NDArray[np.int64]:
-        if isinstance(self.values, range):
+    def _times(self, *, stored: bool = False) -> npt.NDArray[np.int64]:
+        values = self.stored_values if stored else self.values
+        if isinstance(values, range):
             # Generate offsets without materializing a list of Python integers.
-            ticks = np.arange(len(self.values), dtype=np.int64)
-            return ticks * self.step_ms + self.values.start
-        return np.asarray(self.values, dtype=np.int64)
+            ticks = np.arange(len(values), dtype=np.int64)
+            return ticks * self.step_ms + values.start
+        return np.asarray(values, dtype=np.int64)
 
     def _sparse_product(self, other: DiscretePMF, maximum: bool, compact: bool) -> DiscretePMF:
-        times, counts = _ms_sparse_product(self._times(), self.weights, other._times(), other.weights, maximum, compact)
+        # Direct products and zero anchors require the original structural
+        # support. Compact positive products can use the stored ticks.
+        total = (self.total_mass * other.total_mass + UNIT // 2) // UNIT
+        if compact and not maximum:
+            time_ms(self.values[0] + other.values[0])
+            time_ms(self.values[-1] + other.values[-1])
+        if compact and not total:
+            a, b = self.values[0], other.values[0]
+            return DiscretePMF([max(a, b) if maximum else a + b], [0], self.step_ms)
+        times, counts = _ms_sparse_product(
+            self._times(stored=compact),
+            self._weights if compact else self.weights,
+            other._times(stored=compact),
+            other._weights if compact else other.weights,
+            maximum,
+            compact,
+        )
         first, last = int(times[0]), int(times[-1])
         span = (last - first) // self.step_ms + 1
         support: _Support
@@ -186,8 +252,7 @@ class DiscretePMF:
                 counts = dense
         else:
             support = times.tobytes() if compact else tuple(times.tolist())
-        total = (self.total_mass * other.total_mass + UNIT // 2) // UNIT
-        return self._canonical(support, np.frombuffer(counts.tobytes(), dtype=np.uint64), self.step_ms, total)
+        return self._canonical(support, counts, self.step_ms, total)
 
     def convolve(self, other: DiscretePMF) -> DiscretePMF:
         """Add independent times, retaining structural zeros in the returned support."""
@@ -267,8 +332,36 @@ class DiscretePMF:
         if self.total_mass and lower <= self.values[0] and self.values[-1] <= upper:
             return SimulatedEvent(self)
         i, j = bisect_left(self.values, lower), bisect_right(self.values, upper)
-        low = int(self.weights[:i].sum(dtype=np.uint64))
-        high = int(self.weights[j:].sum(dtype=np.uint64))
+        first = min(len(self._weights), max(0, i - self._start))
+        end = min(len(self._weights), max(0, j - self._start))
+        low = int(self._weights[:first].sum(dtype=np.uint64))
+        high = int(self._weights[end:].sum(dtype=np.uint64))
+        add_low = low if underflow_rule is UnderflowRule.TRUNCATE else 0
+        add_high = high if overflow_rule is OverflowRule.TRUNCATE else 0
+        below = low if underflow_rule is UnderflowRule.REMOVE else 0
+        above = high if overflow_rule is OverflowRule.REMOVE else 0
+        target = self.total_mass - below - above
+        retained_mass = self.total_mass - low - high + add_low + add_high
+        if isinstance(self._values, range) and i < j and retained_mass:
+            window = self._values[i:j]
+            if not low and not high:
+                # Only implicit zeros were clipped. Share the immutable block.
+                pmf = self._canonical(window, self._weights, self.step_ms, target, self._start - i)
+                return SimulatedEvent(pmf)
+            if first == end:
+                # The entire block lies to one side of the logical window.
+                start = 0 if add_low else len(window) - 1
+                inside = np.array([retained_mass], dtype=np.uint64)
+            else:
+                start = self._start + first - i
+                inside = self._weights[first:end].copy()
+                inside[0] = int(inside[0]) + add_low
+                inside[-1] = int(inside[-1]) + add_high
+            if retained_mass != target:
+                scaled = allocate([int(w) * target for w in inside], retained_mass, target)
+                inside = np.asarray(scaled, dtype=np.uint64)
+            pmf = self._canonical(window, inside, self.step_ms, target, start)
+            return SimulatedEvent(pmf, below, above)
         if (
             i < j
             and self.total_mass > low + high
@@ -278,8 +371,6 @@ class DiscretePMF:
             # A sparse cutoff can fall in a gap. Only TRUNCATE creates a
             # new atom there, and only when there is actual mass to move.
             window = self.values[i:j]
-            add_low = low if underflow_rule is UnderflowRule.TRUNCATE else 0
-            add_high = high if overflow_rule is OverflowRule.TRUNCATE else 0
             prepend = int(add_low > 0 and window[0] > lower)
             append = int(add_high > 0 and window[-1] < upper)
             support: _Support
@@ -294,34 +385,19 @@ class DiscretePMF:
             else:
                 support = window
             inside = np.zeros(len(window) + prepend + append, dtype=np.uint64)
-            inside[prepend : prepend + j - i] = self.weights[i:j]
+            inside[prepend : prepend + j - i] = self._weights[i:j]
             inside[0] = int(inside[0]) + add_low
             inside[-1] = int(inside[-1]) + add_high
-            low -= add_low
-            high -= add_high
-            pmf = self._canonical(
-                support,
-                np.frombuffer(inside.tobytes(), dtype=np.uint64),
-                self.step_ms,
-                self.total_mass - low - high,
-            )
-            return SimulatedEvent(pmf, low, high)
+            pmf = self._canonical(support, inside, self.step_ms, target)
+            return SimulatedEvent(pmf, below, above)
         kept: dict[int, int] = {}
-        low = high = 0
-        for t, weight in zip(self.values, self.counts(), strict=True):
-            if t < lower:
-                low += weight
-            elif t > upper:
-                high += weight
-            else:
+        if retained_mass:
+            for t, weight in zip(self.values[i:j], self._weights[first:end].tolist(), strict=True):
                 kept[t] = weight
         if low and underflow_rule is UnderflowRule.TRUNCATE:
             kept[lower] = kept.get(lower, 0) + low
         if high and overflow_rule is OverflowRule.TRUNCATE:
             kept[upper] = kept.get(upper, 0) + high
-        below = low if underflow_rule is UnderflowRule.REMOVE else 0
-        above = high if overflow_rule is OverflowRule.REMOVE else 0
-        target = self.total_mass - below - above
         base = sum(kept.values())
         if not base:
             kept = {}

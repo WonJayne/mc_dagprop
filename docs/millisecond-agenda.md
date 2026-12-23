@@ -71,6 +71,14 @@ The 1 ms central case, 100 ms control and 1 ms fixed-delay stress case matched a
 
 In separate 1 ms last-use runs including scoring, the central profile took 84.05 s versus the original 106.42 s (99.29 s on a second pre-change run). Stronger disturbances took 82.64 s versus 100.41 s. The mild case took 30.65 s versus 30.01 s. These are individual measurements on a shared host. The approach still pays for validation, full output buffers and scoring.
 
+### P3 — implicit exterior zeros
+
+The logical range now survives independently of the dense count block. The native product returns the occupied interval after rounding. Shifts and clipping through implicit zeros share the block. Full exports still expand the original grid on demand. The sampler, presolve and compact propagation can read the stored counts and matching ticks directly.
+
+On the central bounded 1 ms case, physical counts across all events fell from 3,679,741,959 to 1,122,551,302. A back-to-back comparison with `75e1978` took 48.18 s before and 35.51 s after, including scoring and last-use release. Peak process working set fell from 635 to 286 MB. These are single paired runs on Windows x64. The public API retains every event. The scaling study uses a separate traversal to release results after the last consumer.
+
+All 6,000 event fingerprints across the central 1 ms case, 100 ms control and fixed 1 ms stress case matched. The old and new builds agreed on 22,500 clipping cases across all boundary policies. All three bounded 1 ms profiles reproduced the analytical arrival metrics and sampled arrivals for both 10,000-seed blocks. No change to stochastic dependence policy or integer precision.
+
 ## Acceptance
 
 All changes stay on a work branch. Record test results, benchmark environment, outstanding constraints and follow-up decisions. No release or merge as part of this work.

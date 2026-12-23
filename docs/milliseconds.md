@@ -67,11 +67,15 @@ Dense grids use a Python range for support and immutable uint64 counts. Read `pm
 
 ### Occupied intervals in dense products
 
-The native kernel validates both count arrays and finds their first and last nonzero ticks. It allocates wide accumulators and rounds only within the possible output interval. The returned histogram still contains every logical tick, including exterior zeros. This preserves shifts, checked timestamp arithmetic, clipping boundaries and the public support.
+The dense logical grid is a range. Its physical representation is an offset and an immutable block of uint64 counts from the first positive tick to the last. Interior zeros remain in place. An empty distribution has an empty block and retains its logical grid. The native kernel validates both inputs and allocates wide accumulators only within the possible output interval. It trims the exterior zeros again after rounding.
+
+Use `pmf.values` and `pmf.weights` for the complete logical histogram. Reading `weights` or calling `counts()` expands any implicit zeros on demand. The expanded array is read-only and is not cached. Use `pmf.stored_values` with `pmf.stored_weights` to iterate the physical block without expansion. The latter pair also works for sparse histograms, where it covers the explicit atoms. Never mix a logical timestamp sequence with a physical count array.
+
+For example, `DiscretePMF.dense(-2, [0, 0, 3, 0, 1, 0], 1)` has logical ticks −2 through 3. It stores counts [3, 0, 1] at ticks 0 through 2. A shift shares those counts. Clipping away implicit zeros changes only the logical range and offset. Removing a positive tick reports its exact count as local loss. Signed overflow checks still apply to the logical endpoints.
 
 For sums, add the two first ticks and the two last ticks. For maxima, take the later first tick and the later last tick. Initialize each cumulative count with the mass strictly before the first possible maximum. This includes all surviving mass of an earlier, disjoint arm. After `REMOVE` that mass can be less than `UNIT`. An entirely removed input produces a zero product on the full grid.
 
-The product target uses the original totals. Excluded bins have zero remainders and cannot receive a rounding award. Translating every remaining index equally preserves the earlier-timestamp tie break. No positive count is excluded, even at one quantum. Validation and result storage still scale with the logical grid width.
+The product target uses the original totals. Excluded bins have zero remainders and cannot receive a rounding award. Translating every remaining index equally preserves the earlier-timestamp tie break. No positive count is excluded, even at one quantum. Dense product input validation and retained count storage scale with the physical blocks. Explicit full-grid exports and direct mixed sparse products can still materialize the logical range.
 
 ### Sparse execution policy
 

@@ -58,12 +58,13 @@ def diamond_message(report: PresolveReport) -> str:
 
 def _support(law: DiscretePMF) -> tuple[int, int]:
     """Only positive counts can determine minimum lags or random ancestry."""
-    if law.weights[0] and law.weights[-1]:
-        return law.values[0], law.values[-1]
-    positive = law.weights != 0
+    values, weights = law.stored_values, law.stored_weights
+    if weights[0] and weights[-1]:
+        return values[0], values[-1]
+    positive = weights != 0
     first = int(positive.argmax())
-    last = len(law.values) - 1 - int(positive[::-1].argmax())
-    return law.values[first], law.values[last]
+    last = len(values) - 1 - int(positive[::-1].argmax())
+    return values[first], values[last]
 
 
 def _reduce_merge(
