@@ -25,6 +25,18 @@ Work in order. Preserve the existing marginal independence assumption. Keep the 
 3. Repeat the frozen Chur–Arosa matrix with matched discrete sampling and a survival replay. Report unresolved dependencies, accuracy, costs and resource limits.
 4. Record the library boundary, Büker's conflict rules, correctness arguments and remaining risks in the [arc42 architecture description](architecture.md).
 
+## Residual diamonds and increment 3
+
+1. Freeze the post-presolve graph, grids, delay laws and seed blocks. Classify each flagged merge by shared timing and survival inputs, binding bounds and eligibility for a common additive prefix. Use graph structure and positive support only for proofs.
+2. Quantify local errors using paired Monte Carlo scenarios and the product of the same incoming marginals. Replay REMOVE at every event. Separate survival, local losses and timing among survivors. Check a second seed block.
+3. Reconcile local effects with the discrepancy at evaluated arrivals. Track propagation, interactions, sampling and any numerical residual separately. Preserve per-merge and per-arrival evidence with the private case.
+4. Use the evidence to decide whether exact additive factorization warrants implementation. Require a generic proof and exhaustive tests before any rewrite. Optimize only after correctness.
+5. Stop the implementation roadmap at additive factorization (dependence increment 3). Keep conditional propagation and joint-state methods as manual background in the [architecture description](architecture.md). Unresolved dependence retains the strict error and explicit warning policy.
+
+### Decision after the audit
+
+Both one-second profiles produced zero certified common additive prefixes. All flagged merges involved multiple shared exits and nested merges. The empirical case showed a reproducible survival deficit. Keep the increment 3 screen and require a positive generic use case before implementing a rewrite. See the [audit manual](diamond-diagnostics.md) for the attribution convention, failure modes and reference-only alternatives.
+
 ## Acceptance
 
 All changes stay on a work branch. Record test results, benchmark environment, outstanding constraints and follow-up decisions. No release or merge as part of this work.

@@ -86,7 +86,9 @@ class PropagationContext:
     ) -> None:
         object.__setattr__(self, "events", tuple(events))
         object.__setattr__(self, "activities", MappingProxyType(dict(activities)))
-        object.__setattr__(self, "precedence_list", tuple((i, tuple(ps)) for i, ps in precedence_list))
+        # Freeze inner pairs too. JSON lists must compare equal to presolve witnesses.
+        incoming = tuple((i, tuple((source, edge) for source, edge in ps)) for i, ps in precedence_list)
+        object.__setattr__(self, "precedence_list", incoming)
         if any(not isinstance(e, Event) for e in self.events) or any(
             not isinstance(a, Activity) for a in self.activities.values()
         ):

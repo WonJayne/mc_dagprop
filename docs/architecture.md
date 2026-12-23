@@ -103,6 +103,12 @@ For independent incoming subdistributions define `F_i(t) = P(alive_i and T_i <= 
 
 The unit count is `2**64 - 1`. Integer products precede deterministic rounding. Positive mass below one quantum can disappear and repeated rounding depends on operation order. Law construction for continuous families still uses floating point. [TrafIT's OnTime paper, §4.2](https://www.witpress.com/Secure/elibrary/papers/CR22/CR22019FU1.pdf#page=7) describes fixed-step discrete distributions and a probability cutoff. That numerical design does not establish how the product handles every dependence pattern.
 
+### Diagnosing a residual diamond
+
+The [offline diagnostic](../scripts/diamond_diagnostics.py) classifies the reduced graph without changing the solver. It records intersecting timing inputs, intersecting survival inputs and draws affecting time on one arm and survival on another. It also records shared cutoff events. A possible cutoff on the full support can be absent in every sampled run.
+
+For an explicit approximation run, replay the sample with removal at each event. Compare the paired maximum with a product of those same empirical branch subdistributions. This isolates the local change from breaking the pairing. A reverse pass attributes the discrepancy at selected arrivals to merge effects, marginal sampling differences and arithmetic residuals. Adding local effects directly would double count propagated errors. See the [method, checks and limits](diamond-diagnostics.md).
+
 ## 9. Architecture decisions
 
 | Decision | Reason and consequence |
@@ -112,7 +118,14 @@ The unit count is `2**64 - 1`. Integer products precede deterministic rounding. 
 | Check the relevant inputs before multiplying marginals | A dominated time can be harmless at the current merge. Loss carried by the same input may still matter. |
 | Default to strict rejection | Users can inspect the exception report. Approximation is an explicit, warned choice. |
 | Keep reduction switches independent | Disable support analysis to reproduce weighted-only behavior. Disable both reductions to diagnose the original graph. Monte Carlo always uses the input graph. |
-| Defer general conditional propagation | The cost can grow as the product of the shared state sizes. Any implementation must account for joint survival once. |
+| Limit the dependence roadmap to increment 3 | Consider a common additive shift only with a support certificate. Keep conditional and joint-state methods as reference material. The number of joint states can grow multiplicatively. |
+| Keep analysis separate from execution | The audit is an offline research tool. Sample measurements never relax the strict check. |
+
+### Increment 3 decision
+
+The candidate identity is `max(X + Y, X + Z) = X + max(Y, Z)`. A marginal implementation also requires disjoint residual random inputs independent of the common prefix. Apply prefix survival exactly once and preserve the target's own clipping. The conservative screen requires a unique shared boundary event on every arm, no bypass, no potentially binding internal release or removal and no unresolved inner merge. The fork itself may carry prior loss. This certificate describes only the local operation. It cannot repair an inaccurate upstream distribution.
+
+No production rewrite is enabled. The frozen case supplied no certified candidates. Require a generic use case and exhaustive validation before adding a rewrite. A failed screen leaves strict rejection in place. The [manual](diamond-diagnostics.md) describes later alternatives and their limitations.
 
 [Büker's Figure 8.6 and §8.2.1](https://publications.rwth-aachen.de/record/63831/files/3469.pdf#page=159) illustrate a common delay reaching a later conflict twice and discuss conditioning on selected activity durations. A possible extension is to condition on a separating state, evaluate conditionally independent arms, and combine them using the state's surviving mass once. A bypass carrying a shared draw defeats that decomposition. Nested merges need their own checks.
 
@@ -135,6 +148,7 @@ The [presolve tests](../test/test_ms_presolve.py) exercise these contracts again
 
 - **Residual dependence.** In the frozen Chur–Arosa sensitivity case, weighted reduction left 119 flagged merges. Support proofs left 62 on a one-second floored exponential law and 110 on bounded empirical inputs. The alert count depends on support. Fewer alerts alone do not imply more accurate probabilities.
 - **Removal bias.** With explicit approximation, overlapping losses can still produce empty analytical arrivals even when sampled survivors exist. Report survival and empty counts before conditional means or quantiles.
+- **Evidence for the scope decision.** All 62 exponential and 110 empirical one-second flags had multiple shared exits and nested merges. In two blocks of 10,000 scenarios, the signed contribution assigned to flagged merges was +5.3 and +15.5 ms for exponential mean delay, and −4.22 and −4.17 percentage points for empirical survival. These are sample-based allocations under a stated convention. They are neither transferable error bounds nor forecasts of the gain from a rewrite.
 - **State growth.** Sparse activity inputs can lead to wide intermediate supports. A one-hour window at 1 ms has 3,600,001 possible ticks. A legal grid does not imply an affordable network run.
 - **Model transfer.** Benchmark delay laws are sensitivity cases. Agreement with samples of the same quantized law does not establish accuracy against continuous time or operational observations.
 
