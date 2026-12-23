@@ -7,7 +7,8 @@ import importlib.metadata
 import tomllib
 from pathlib import Path
 
-import mc_dagprop as mc
+import mc_dagprop
+from mc_dagprop import ms as mc
 
 
 def _expected_version(source_root: Path) -> str:
@@ -29,9 +30,9 @@ def main() -> None:
     args = parser.parse_args()
     source_root = args.source_root.resolve()
 
-    module_path = Path(mc.__file__).resolve()
+    module_path = Path(mc_dagprop.__file__).resolve()
     assert not module_path.is_relative_to(source_root), f"imported mc_dagprop from checkout: {module_path}"
-    assert mc.__version__ == _expected_version(source_root)
+    assert mc_dagprop.__version__ == _expected_version(source_root)
     _assert_distribution_metadata()
 
     events = (mc.Event("root", mc.EventTimestamp(0, 100, 0)), mc.Event("child", mc.EventTimestamp(0, 100, 0)))
@@ -42,23 +43,21 @@ def main() -> None:
     registry.add_empirical(1, [0, 5], [1, 0])
 
     analytic = mc.AnalyticPropagator.from_context(
-        context, registry, step=1, underflow_rule=mc.UnderflowRule.TRUNCATE, overflow_rule=mc.OverflowRule.TRUNCATE
+        context, registry, step_ms=1, underflow_rule=mc.UnderflowRule.TRUNCATE, overflow_rule=mc.OverflowRule.TRUNCATE
     )
     analytic_result = analytic.run()
     nonzero_mass = {
         value: probability
-        for value, probability in zip(
-            analytic_result[1].pmf.values.tolist(), analytic_result[1].pmf.probabilities.tolist(), strict=True
-        )
+        for value, probability in zip(analytic_result[1].pmf.values, analytic_result[1].pmf.counts(), strict=True)
         if probability > 0
     }
-    assert nonzero_mass == {10.0: 1.0}
+    assert nonzero_mass == {10: mc.UNIT}
 
-    monte_carlo = mc.MonteCarloPropagator.from_context(context, registry)
+    monte_carlo = mc.MonteCarloPropagator.from_context(context, registry, step_ms=1)
     monte_carlo_result = monte_carlo.run(123)
-    assert float(monte_carlo_result.realized[1]) == 10.0
-    assert float(monte_carlo_result.durations[0]) == 10.0
-    print(f"installed mc-dagprop {mc.__version__} smoke test passed")
+    assert monte_carlo_result.realized[1] == 10
+    assert monte_carlo_result.durations[0] == 10
+    print(f"installed mc-dagprop {mc_dagprop.__version__} smoke test passed")
 
 
 if __name__ == "__main__":

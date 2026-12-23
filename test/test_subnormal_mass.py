@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pytest
 
-from mc_dagprop import DiscretePMF
+from mc_dagprop._legacy import DiscretePMF
 
 
 @pytest.mark.parametrize("operation", ["maximum", "convolve"])

@@ -4,12 +4,12 @@ from collections.abc import Collection
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-from mc_dagprop import DagContext, SimResult
+from mc_dagprop.ms import PropagationContext, SimResult
 
 
 def retrieve_absolute_and_relative_delays(
-    context: DagContext, result: SimResult
-) -> tuple[dict[int, list[float]], dict[int, list[float]]]:
+    context: PropagationContext, result: SimResult
+) -> tuple[dict[int, list[int]], dict[int, list[float]]]:
     """
     Bucket absolute and relative delays by activity_type.
     """
@@ -22,13 +22,13 @@ def retrieve_absolute_and_relative_delays(
         link_index = activity.idx
         delta = result.durations[link_index] - base
         absolute_delays_by_type[a_type].append(delta)
-        if base != 0.0:
+        if base != 0:
             relative_delays_by_type[a_type].append(delta / base)
 
     return dict(absolute_delays_by_type), dict(relative_delays_by_type)
 
 
-def plot_activity_delays(context: DagContext, results: Collection[SimResult]) -> go.Figure:
+def plot_activity_delays(context: PropagationContext, results: Collection[SimResult]) -> go.Figure:
     """
     Build a Plotly figure with two rows of histograms per activity type:
       • row 1: absolute delays
@@ -65,7 +65,7 @@ def plot_activity_delays(context: DagContext, results: Collection[SimResult]) ->
         fig.add_trace(go.Histogram(x=abs_all[t], name=f"abs t={t}", showlegend=False), row=1, col=idx)
         fig.add_trace(go.Histogram(x=rel_all[t], name=f"rel t={t}", showlegend=False), row=2, col=idx)
 
-        fig.update_xaxes(title_text="sec", row=1, col=idx)
+        fig.update_xaxes(title_text="ms", row=1, col=idx)
         fig.update_xaxes(title_text="times base", row=2, col=idx)
 
     fig.update_layout(

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from mc_dagprop import MonteCarloPropagator, Simulator
+from mc_dagprop._legacy import MonteCarloPropagator, Simulator
 
 
 def test_monte_carlo_class_name_is_primary() -> None:

@@ -114,7 +114,9 @@ def test_multiple_diamonds_warn_once_and_report_original_indices() -> None:
     assert len(seen) == 1
     assert {d.target for d in model.presolve_report.diamonds} == {3, 4}
     with pytest.raises(TypeError):
-        ms.AnalyticPropagator.from_context(ctx, registry(), step_ms=1, allow_stochastic_diamonds=1)  # pyright: ignore[reportArgumentType]
+        ms.AnalyticPropagator.from_context(
+            ctx, registry(), step_ms=1, allow_stochastic_diamonds=1
+        )  # pyright: ignore[reportArgumentType]
 
 
 def test_all_removed_arcs_have_a_final_witness_on_random_dags() -> None:
@@ -263,7 +265,9 @@ def test_zero_endpoints_and_equality_in_support_dominance() -> None:
     assert model.presolve_report.removed_activities == model.presolve_report.dominated_activities == (2,)
     assert masses(model.run()[-1]) == {20: ms.UNIT}
     with pytest.raises(TypeError):
-        ms.AnalyticPropagator.from_context(ctx, reg, step_ms=1, use_support_bounds=1)  # pyright: ignore[reportArgumentType]
+        ms.AnalyticPropagator.from_context(
+            ctx, reg, step_ms=1, use_support_bounds=1
+        )  # pyright: ignore[reportArgumentType]
 
 
 def test_redistribution_does_not_use_the_release_as_a_dominance_witness() -> None:

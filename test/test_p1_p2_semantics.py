@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from mc_dagprop import (
+from mc_dagprop._legacy import (
     Activity,
     AnalyticPropagator,
     DelayFamilyRegistry,

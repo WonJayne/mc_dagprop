@@ -13,7 +13,11 @@ import numpy.typing as npt
 
 from mc_dagprop._mass import allocate
 from mc_dagprop.analytic import OverflowRule, UnderflowRule
-from mc_dagprop.monte_carlo._core import _ms_moment, _ms_product_block, _ms_sparse_product
+from mc_dagprop.monte_carlo._core import (
+    _ms_moment,  # pyright: ignore[reportPrivateUsage]
+    _ms_product_block,  # pyright: ignore[reportPrivateUsage]
+    _ms_sparse_product,  # pyright: ignore[reportPrivateUsage]
+)
 
 UNIT = (1 << 64) - 1
 MAX_TIME = (1 << 63) - 1
@@ -21,7 +25,26 @@ type Weights = npt.NDArray[np.uint64]
 type _Support = range | tuple[int, ...] | bytes
 
 
-def integer(value: int) -> int:
+def require_instance(value: object, expected: type[object], message: str) -> None:
+    """Check callers at runtime, including untyped clients and retired seconds objects."""
+    if not isinstance(value, expected):
+        raise TypeError(message)
+
+
+def validate_rules(lower: object, upper: object) -> None:
+    require_instance(lower, UnderflowRule, "invalid clipping rule")
+    require_instance(upper, OverflowRule, "invalid clipping rule")
+
+
+def is_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _valid_probability(value: object) -> bool:
+    return isinstance(value, Fraction) and 0 < value <= 1
+
+
+def integer(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise TypeError("expected an integer")
     return int(value)
@@ -46,7 +69,7 @@ def relative_counts(masses: Iterable[int | float | Fraction]) -> list[int]:
     """Normalize once, preserving arbitrary-size empirical counts and exact float ratios."""
     parts: list[Fraction] = []
     for value in masses:
-        if isinstance(value, bool) or not isinstance(value, (int, float, Fraction)):
+        if not isinstance(value, Fraction) and not is_number(value):
             raise TypeError("invalid weight")
         if value < 0:
             raise ValueError("negative weight")
@@ -122,7 +145,7 @@ class DiscretePMF:
                 weights = np.frombuffer(b"", dtype=np.uint64)
                 start = 0
             elif not weights[0] or not weights[-1]:
-                occupied = weights != 0
+                occupied = np.not_equal(weights, 0)
                 first = int(occupied.argmax())
                 end = len(weights) - int(occupied[::-1].argmax())
                 start += first
@@ -172,7 +195,7 @@ class DiscretePMF:
         bins: dict[int, Fraction] = {}
         for value, weight in zip(values, weights, strict=True):
             t = time_ms(value, grid(step_ms))
-            if isinstance(weight, bool) or not isinstance(weight, (int, float)) or weight < 0:
+            if not is_number(weight) or weight < 0:
                 raise ValueError("expected nonnegative empirical weight")
             bins[t] = bins.get(t, Fraction()) + Fraction(weight)
         support = sorted(bins)
@@ -185,7 +208,7 @@ class DiscretePMF:
         """Return surviving integer counts before a time, optionally including ties."""
         search = bisect_right if inclusive else bisect_left
         end = search(self.stored_values, time_ms(timestamp_ms))
-        return int(self._weights[:end].sum(dtype=np.uint64))
+        return int(cast(np.uint64, self._weights[:end].sum(dtype=np.uint64)))
 
     def conditional_mean_ms(self) -> Fraction | None:
         """Exact mean timestamp in milliseconds given survival, or None for zero mass."""
@@ -199,7 +222,7 @@ class DiscretePMF:
 
     def conditional_quantile_ms(self, probability: Fraction) -> int | None:
         """First surviving tick reaching an exact fraction in (0, 1], or None if empty."""
-        if not isinstance(probability, Fraction) or not 0 < probability <= 1:
+        if not _valid_probability(probability):
             raise ValueError("expected a Fraction in (0, 1]")
         if not self.total_mass:
             return None
@@ -253,8 +276,8 @@ class DiscretePMF:
         # support. Compact positive products can use the stored ticks.
         total = (self.total_mass * other.total_mass + UNIT // 2) // UNIT
         if compact and not maximum:
-            time_ms(self.values[0] + other.values[0])
-            time_ms(self.values[-1] + other.values[-1])
+            _ = time_ms(self.values[0] + other.values[0])
+            _ = time_ms(self.values[-1] + other.values[-1])
         if compact and not total:
             a, b = self.values[0], other.values[0]
             return DiscretePMF([max(a, b) if maximum else a + b], [0], self.step_ms)
@@ -266,7 +289,7 @@ class DiscretePMF:
             maximum,
             compact,
         )
-        first, last = int(times[0]), int(times[-1])
+        first, last = int(cast(np.int64, times[0])), int(cast(np.int64, times[-1]))
         span = (last - first) // self.step_ms + 1
         support: _Support
         # One uint64 per dense tick versus one int64 and one uint64 per atom.
@@ -277,7 +300,7 @@ class DiscretePMF:
                 dense[(times - first) // self.step_ms] = counts
                 counts = dense
         else:
-            support = times.tobytes() if compact else tuple(times.tolist())
+            support = times.tobytes() if compact else tuple(cast(list[int], times.tolist()))
         return self._canonical(support, counts, self.step_ms, total)
 
     def convolve(self, other: DiscretePMF) -> DiscretePMF:
@@ -353,15 +376,14 @@ class DiscretePMF:
     ) -> SimulatedEvent:
         if time_ms(lower, self.step_ms) > time_ms(upper, self.step_ms):
             raise ValueError("inverted bounds")
-        if not isinstance(underflow_rule, UnderflowRule) or not isinstance(overflow_rule, OverflowRule):
-            raise TypeError("invalid clipping rule")
+        validate_rules(underflow_rule, overflow_rule)
         if self.total_mass and lower <= self.values[0] and self.values[-1] <= upper:
             return SimulatedEvent(self)
         i, j = bisect_left(self.values, lower), bisect_right(self.values, upper)
         first = min(len(self._weights), max(0, i - self._start))
         end = min(len(self._weights), max(0, j - self._start))
-        low = int(self._weights[:first].sum(dtype=np.uint64))
-        high = int(self._weights[end:].sum(dtype=np.uint64))
+        low = int(cast(np.uint64, self._weights[:first].sum(dtype=np.uint64)))
+        high = int(cast(np.uint64, self._weights[end:].sum(dtype=np.uint64)))
         add_low = low if underflow_rule is UnderflowRule.TRUNCATE else 0
         add_high = high if overflow_rule is OverflowRule.TRUNCATE else 0
         below = low if underflow_rule is UnderflowRule.REMOVE else 0
@@ -381,10 +403,10 @@ class DiscretePMF:
             else:
                 start = self._start + first - i
                 inside = self._weights[first:end].copy()
-                inside[0] = int(inside[0]) + add_low
-                inside[-1] = int(inside[-1]) + add_high
+                inside[0] = int(cast(np.uint64, inside[0])) + add_low
+                inside[-1] = int(cast(np.uint64, inside[-1])) + add_high
             if retained_mass != target:
-                scaled = allocate([int(w) * target for w in inside], retained_mass, target)
+                scaled = allocate([w * target for w in cast(list[int], inside.tolist())], retained_mass, target)
                 inside = np.asarray(scaled, dtype=np.uint64)
             pmf = self._canonical(window, inside, self.step_ms, target, start)
             return SimulatedEvent(pmf, below, above)
@@ -412,13 +434,13 @@ class DiscretePMF:
                 support = window
             inside = np.zeros(len(window) + prepend + append, dtype=np.uint64)
             inside[prepend : prepend + j - i] = self._weights[i:j]
-            inside[0] = int(inside[0]) + add_low
-            inside[-1] = int(inside[-1]) + add_high
+            inside[0] = int(cast(np.uint64, inside[0])) + add_low
+            inside[-1] = int(cast(np.uint64, inside[-1])) + add_high
             pmf = self._canonical(support, inside, self.step_ms, target)
             return SimulatedEvent(pmf, below, above)
         kept: dict[int, int] = {}
         if retained_mass:
-            for t, weight in zip(self.values[i:j], self._weights[first:end].tolist(), strict=True):
+            for t, weight in zip(self.values[i:j], cast(list[int], self._weights[first:end].tolist()), strict=True):
                 kept[t] = weight
         if low and underflow_rule is UnderflowRule.TRUNCATE:
             kept[lower] = kept.get(lower, 0) + low

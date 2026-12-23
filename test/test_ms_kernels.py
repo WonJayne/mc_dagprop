@@ -7,7 +7,8 @@ from random import Random
 
 import pytest
 
-from mc_dagprop import EquivalenceDomainError, ms
+from mc_dagprop import ms
+from mc_dagprop.ms import EquivalenceDomainError
 
 
 def test_wide_native_products_against_exact_joint_enumeration() -> None:

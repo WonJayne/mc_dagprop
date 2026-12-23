@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from heapq import heapify, heappop, heappush
 
+import numpy as np
+
 from mc_dagprop.analytic import OverflowRule, UnderflowRule
 from mc_dagprop.frontend import EquivalenceDomainError
 
@@ -61,7 +63,7 @@ def _support(law: DiscretePMF) -> tuple[int, int]:
     values, weights = law.stored_values, law.stored_weights
     if weights[0] and weights[-1]:
         return values[0], values[-1]
-    positive = weights != 0
+    positive = np.not_equal(weights, 0)
     first = int(positive.argmax())
     last = len(values) - 1 - int(positive[::-1].argmax())
     return values[first], values[last]

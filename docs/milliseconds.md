@@ -1,6 +1,6 @@
 # Integer millisecond propagation
 
-Import `ms` explicitly. Times, duration increments, event bounds and results in this interface are signed 64-bit milliseconds. The default bucket width is 1000 ms. Any positive integral width up to the signed limit is supported. A window is independent of that choice. `EventTimestamp.window(release_ms)` sets an inclusive one-hour window starting at release. Pass a different `horizon_ms` or explicit earliest, latest and actual times for other ranges.
+Import `ms` explicitly. Timestamps, durations, event bounds, realized times and bucket widths are checked signed 64-bit integer milliseconds. Quantiles are integer ticks. Conditional means are exact fractions of a millisecond. Both statistics return `None` for an empty distribution. The default bucket width is 1000 ms. Any positive integral width up to the signed limit is supported. A window is independent of that choice. `EventTimestamp.window(release_ms)` sets an inclusive one-hour window starting at release. Pass a different `horizon_ms` or explicit earliest, latest and actual times for other ranges.
 
 ```python
 from mc_dagprop import ms
@@ -24,8 +24,8 @@ assert sampled.run(42).realized[1] in arrival.values
 
 ## Migration and scope
 
-- Top-level 1.x types remain in seconds. Convert the shared graph with `ms.PropagationContext.from_seconds(context)` and rebuild the registry explicitly. Use `ms.from_seconds` for absolute empirical delays. Submillisecond inputs are rejected. Dimensionless factors, shape and scale keep their meanings.
-- Use whole grid multiples for all timestamps, minimal durations and absolute empirical delays. Integer addition checks for overflow before clipping. Continuous family parameters are evaluated during law construction only. Both backends consume the same rounded discrete law. Use the seconds engine when a continuous Monte Carlo reference is required.
+- The 1.x package-root constructors are retired. An old import fails instead of reinterpreting the same integer as a different duration. Convert an existing 1.x context with `ms.PropagationContext.from_seconds(context)` and rebuild the registry explicitly. Use `ms.from_seconds` for absolute empirical delays. Submillisecond inputs are rejected. Dimensionless factors, shape and scale keep their meanings.
+- Use whole grid multiples for all timestamps, minimal durations and absolute empirical delays. Integer addition checks for overflow before clipping. Continuous family parameters are evaluated during law construction only. Both backends consume the same rounded discrete law. A continuous Monte Carlo reference requires an independent model or a separate 1.x installation.
 - The default `quantization="floor"` floors each stochastic extra delay. For constant factors, exponential and gamma distributions, `quantization="linear"` splits mass between adjacent ticks to preserve the first moment up to numerical precision and count rounding. This can add variance and place mass one grid point beyond the continuous cutoff. Continuous interval formulas incorporate the projection work from [PR 98](https://github.com/WonJayne/mc_dagprop/pull/98).
 - Monte Carlo reuses each realized activity, enforces event releases and treats latest times as metadata. The analytic engine supports TRUNCATE, REMOVE and REDISTRIBUTE, defaulting to TRUNCATE on each side. Call `analytic.validate_equivalence_domain()` for the stricter comparison that also requires nonbinding bounds on the quantized law.
 - Grid width and horizon control cost independently. One hour has 3,600,000 intervals at 1 ms and 3,600,001 support points with both endpoints. Empirical gaps stay sparse.

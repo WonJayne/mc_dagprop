@@ -11,7 +11,7 @@ from scripts.build_flags import resolve_platform_build_flags
 from scripts.check_release_tag import read_project_version, require_matching_tag
 from scripts.run_readme_examples import extract_python_blocks
 
-from mc_dagprop import Activity, DagContext, Event, EventTimestamp, GenericDelayGenerator, MonteCarloPropagator
+from mc_dagprop.ms import Activity, DelayFamilyRegistry, Event, EventTimestamp, MonteCarloPropagator, PropagationContext
 
 
 def test_configured_release_tag_matches_project_version() -> None:
@@ -168,11 +168,11 @@ def test_instrumented_extension_build_does_not_override_instrumentation_flags(pl
 
 
 def test_inspection_demo_helper_runs_on_a_public_simulation_result() -> None:
-    events = (Event("source", EventTimestamp(0.0, 10.0, 0.0)), Event("target", EventTimestamp(0.0, 10.0, 0.0)))
-    context = DagContext(events, {(0, 1): Activity(0, 2.0, 1)}, ((1, ((0, 0),)),))
-    result = MonteCarloPropagator(context, GenericDelayGenerator()).run(0)
+    events = (Event("source", EventTimestamp(0, 10_000, 0)), Event("target", EventTimestamp(0, 10_000, 0)))
+    context = PropagationContext(events, {(0, 1): Activity(0, 2_000, 1)}, ((1, ((0, 0),)),))
+    result = MonteCarloPropagator.from_context(context, DelayFamilyRegistry()).run(0)
 
     absolute, relative = retrieve_absolute_and_relative_delays(context, result)
 
-    assert absolute == {1: [0.0]}
+    assert absolute == {1: [0]}
     assert relative == {1: [0.0]}

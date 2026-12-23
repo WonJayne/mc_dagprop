@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-import mc_dagprop as mc
+from mc_dagprop import _legacy as mc
 
 
 def _events(*, latest: float = 100.0) -> tuple[mc.Event, mc.Event]:

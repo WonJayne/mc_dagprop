@@ -7,7 +7,7 @@ from collections.abc import Callable
 import numpy as np
 import pytest
 
-import mc_dagprop as mc
+from mc_dagprop import _legacy as mc
 from mc_dagprop.analytic import AnalyticActivity, AnalyticContext, DiscretePMF, OverflowRule, UnderflowRule
 
 

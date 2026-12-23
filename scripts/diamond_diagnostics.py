@@ -366,9 +366,9 @@ def attribute(
             independent_overflow=product_before - float(independent[-1]),
             local_survival=float(local[-1]),
             local_max_cdf=float(np.abs(local).max()),
-            local_conditional_s=None
-            if paired_mean is None or independent_mean is None
-            else independent_mean - paired_mean,
+            local_conditional_s=(
+                None if paired_mean is None or independent_mean is None else independent_mean - paired_mean
+            ),
         )
         # Split the local CDF defect into retained mass and conditional
         # shape. With one distribution empty the entire defect is mass.

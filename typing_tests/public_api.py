@@ -1,49 +1,19 @@
-"""Static consumer of the supported root-package API."""
+"""Public consumer contract for integer propagation and exact summaries."""
 
-from __future__ import annotations
+from fractions import Fraction
 
-from mc_dagprop import (
-    Activity,
-    AnalyticPropagator,
-    DelayFamilyRegistry,
-    Event,
-    EventTimestamp,
-    MonteCarloPropagator,
-    OverflowRule,
-    PropagationContext,
-    SimResult,
-    SimulatedEvent,
-    UnderflowRule,
-    analytic_from_context,
-    monte_carlo_from_context,
-)
-from mc_dagprop.types import ActivityIndex, ActivityType, EventId, EventIndex, ProbabilityMass, Second
+from mc_dagprop import ms
 
-event_id: EventId = EventId("root")
-event_index: EventIndex = EventIndex(0)
-activity_index: ActivityIndex = ActivityIndex(0)
-activity_type: ActivityType = ActivityType(1)
-duration: Second = Second(10.0)
-unit_mass: ProbabilityMass = ProbabilityMass(1.0)
-
-events = (Event(event_id, EventTimestamp(0.0, 100.0, 0.0)), Event("child", EventTimestamp(0.0, 100.0, 0.0)))
-activities = {(event_index, 1): Activity(activity_index, duration, activity_type)}
-precedence = ((1, ((0, 0),)),)
-context = PropagationContext(events, activities, precedence)
-registry = DelayFamilyRegistry()
-registry.add_empirical(activity_type, [0.0, 5.0], [unit_mass, 0.0])
-
-monte_carlo: MonteCarloPropagator = MonteCarloPropagator.from_context(context, registry)
-analytic: AnalyticPropagator = AnalyticPropagator.from_context(
-    context, registry, step=1, underflow_rule=UnderflowRule.TRUNCATE, overflow_rule=OverflowRule.TRUNCATE
-)
-monte_carlo_factory: MonteCarloPropagator = monte_carlo_from_context(context, registry)
-analytic_factory: AnalyticPropagator = analytic_from_context(
-    context, registry, step=1, underflow_rule=UnderflowRule.TRUNCATE, overflow_rule=OverflowRule.TRUNCATE
-)
-
-monte_carlo_result: SimResult = monte_carlo.run(seed=123)
-monte_carlo_batch: list[SimResult] = monte_carlo.run_many([123, 456])
-analytic_result: tuple[SimulatedEvent, ...] = analytic.run()
-monte_carlo_node_count: int = monte_carlo_factory.node_count()
-monte_carlo_activity_count: int = monte_carlo_factory.activity_count()
+events = [ms.Event(name, ms.EventTimestamp.window(0)) for name in ("source", "arrival")]
+context = ms.PropagationContext(events, {(0, 1): ms.Activity(0, 10_000, 1)}, [(1, [(0, 0)])])
+registry = ms.DelayFamilyRegistry()
+registry.add_empirical(1, [0, 1], [1, 2])
+analytic = ms.AnalyticPropagator.from_context(context, registry, step_ms=1)
+simulator = ms.MonteCarloPropagator.from_context(context, registry, step_ms=1)
+sample: ms.SimResult = simulator.run(123)
+batch: tuple[ms.SimResult, ...] = simulator.run_many([123, 456])
+times: tuple[int, ...] = sample.realized
+results: tuple[ms.SimulatedEvent, ...] = analytic.run()
+selected: tuple[ms.SimulatedEvent, ...] = analytic.run_selected([1])
+means: tuple[Fraction | None, ...] = analytic.evaluate([1], lambda _, event: event.pmf.conditional_mean_ms())
+p95: int | None = selected[0].pmf.conditional_quantile_ms(Fraction(19, 20))

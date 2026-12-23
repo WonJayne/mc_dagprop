@@ -13,14 +13,14 @@ from mc_dagprop.analytic.distributions import ContinuousQuantization, exponentia
 from mc_dagprop.frontend import PropagationContext as SecondsContext
 from mc_dagprop.frontend import validated_order
 
-from ._pmf import MAX_TIME, UNIT, DiscretePMF, grid, integer, relative_counts, time_ms
+from ._pmf import MAX_TIME, UNIT, DiscretePMF, grid, integer, is_number, relative_counts, require_instance, time_ms
 
 HOUR_MS = 60 * 60 * 1000
 
 
 def from_seconds(seconds: int | float) -> int:
     """Read the decimal spelling exactly. Reject silent submillisecond rounding."""
-    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+    if not is_number(seconds):
         raise TypeError("expected seconds")
     value = Fraction(str(seconds)) * 1000
     if value.denominator != 1:
@@ -50,8 +50,8 @@ class Event:
     timestamp: EventTimestamp
 
     def __post_init__(self) -> None:
-        if not isinstance(self.timestamp, EventTimestamp) or not isinstance(self.event_id, str):
-            raise TypeError("expected event id and millisecond timestamp")
+        require_instance(self.timestamp, EventTimestamp, "expected millisecond timestamp")
+        require_instance(self.event_id, str, "expected event id")
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,10 +89,11 @@ class PropagationContext:
         # Freeze inner pairs too. JSON lists must compare equal to presolve witnesses.
         incoming = tuple((i, tuple((source, edge) for source, edge in ps)) for i, ps in precedence_list)
         object.__setattr__(self, "precedence_list", incoming)
-        if any(not isinstance(e, Event) for e in self.events) or any(
-            not isinstance(a, Activity) for a in self.activities.values()
-        ):
-            raise TypeError("use ms events and activities or PropagationContext.from_seconds")
+        message = "use ms events and activities or PropagationContext.from_seconds"
+        for event in self.events:
+            require_instance(event, Event, message)
+        for activity in self.activities.values():
+            require_instance(activity, Activity, message)
         if len({e.event_id for e in self.events}) != len(self.events):
             raise ValueError("duplicate event id")
         order = validated_order(len(self.events), self.activities, self.precedence_list)
@@ -100,8 +101,7 @@ class PropagationContext:
 
     @classmethod
     def from_seconds(cls, context: SecondsContext) -> PropagationContext:
-        if not isinstance(context, SecondsContext):
-            raise TypeError("expected legacy seconds context")
+        require_instance(context, SecondsContext, "expected legacy seconds context")
         events = []
         for event in context.events:
             t = event.timestamp
@@ -117,7 +117,12 @@ class PropagationContext:
 type Factory = Callable[[int, int, ContinuousQuantization], DiscretePMF]
 
 
-def _parameter(value: float, *, positive: bool = True) -> None:
+def validate_quantization(quantization: str) -> None:
+    if quantization not in ("linear", "floor"):
+        raise ValueError("unknown quantization")
+
+
+def _parameter(value: object, *, positive: bool = True) -> None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise TypeError("expected numeric parameter")
     if not math.isfinite(value) or value < 0 or (positive and value == 0):
@@ -144,7 +149,8 @@ class DelayFamilyRegistry:
 
     def add_pmf(self, activity_type: int, law: DiscretePMF) -> None:
         """Register an immutable integer distribution of absolute extra delay."""
-        if not isinstance(law, DiscretePMF) or law.total_mass != UNIT or law.values[0] < 0:
+        require_instance(law, DiscretePMF, "expected a normalized nonnegative delay PMF")
+        if law.total_mass != UNIT or law.values[0] < 0:
             raise ValueError("expected a normalized nonnegative delay PMF")
 
         def fixed(_base: int, step: int, _projection: ContinuousQuantization) -> DiscretePMF:
@@ -194,7 +200,7 @@ class DelayFamilyRegistry:
                 if shape is None
                 else gamma_pmf(shape, width, 1, 0, stop, quantization=projection)
             )
-            counts = from_binary(map(float,law.probabilities),UNIT)
+            counts = from_binary(map(float, law.probabilities), UNIT)
             return DiscretePMF.dense(0, counts, step)
 
         self._add(activity_type, continuous)
@@ -202,10 +208,8 @@ class DelayFamilyRegistry:
     def increment_pmf(
         self, activity: Activity, step_ms: int = 1000, *, quantization: ContinuousQuantization = "floor"
     ) -> DiscretePMF:
-        if not isinstance(activity, Activity):
-            raise TypeError("expected millisecond activity")
-        if quantization not in ("linear", "floor"):
-            raise ValueError("unknown quantization")
+        require_instance(activity, Activity, "expected millisecond activity")
+        validate_quantization(quantization)
         base = time_ms(activity.minimal_duration, grid(step_ms))
         factory = self._factories.get(activity.activity_type)
         if factory is None:

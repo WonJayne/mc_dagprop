@@ -5,7 +5,7 @@ from itertools import product
 import numpy as np
 import pytest
 
-import mc_dagprop as legacy
+from mc_dagprop import _legacy as legacy
 from mc_dagprop import ms
 from mc_dagprop.ms import UNIT, DiscretePMF, OverflowRule, UnderflowRule
 

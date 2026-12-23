@@ -12,10 +12,13 @@ import numpy as np
 from mc_dagprop.analytic import OverflowRule, UnderflowRule
 from mc_dagprop.analytic.distributions import ContinuousQuantization
 from mc_dagprop.frontend import EquivalenceDomainError
-from mc_dagprop.monte_carlo._core import _MillisecondAnalyticPlan, _MillisecondSampler
+from mc_dagprop.monte_carlo._core import (
+    _MillisecondAnalyticPlan,  # pyright: ignore[reportPrivateUsage]
+    _MillisecondSampler,  # pyright: ignore[reportPrivateUsage]
+)
 
-from ._model import DelayFamilyRegistry, Predecessors, PropagationContext
-from ._pmf import MAX_TIME, UNIT, DiscretePMF, SimulatedEvent, grid, integer, time_ms
+from ._model import DelayFamilyRegistry, Predecessors, PropagationContext, validate_quantization
+from ._pmf import MAX_TIME, UNIT, DiscretePMF, SimulatedEvent, grid, integer, require_instance, time_ms, validate_rules
 from ._presolve import (
     PresolveReport,
     StochasticDiamondError,
@@ -40,10 +43,9 @@ class _Plan:
         step_ms: int,
         quantization: ContinuousQuantization,
     ) -> None:
-        if not isinstance(context, PropagationContext) or not isinstance(registry, DelayFamilyRegistry):
-            raise TypeError("expected millisecond inputs")
-        if quantization not in ("floor", "linear"):
-            raise ValueError("unknown quantization")
+        require_instance(context, PropagationContext, "expected millisecond inputs")
+        require_instance(registry, DelayFamilyRegistry, "expected millisecond inputs")
+        validate_quantization(quantization)
         object.__setattr__(self, "context", context)
         object.__setattr__(self, "step_ms", grid(step_ms))
         for event in context.events:
@@ -95,12 +97,9 @@ class AnalyticPropagator:
         Reject shared stochastic ancestry by default. Opting in warns once
         at construction. The report and all event IDs use the original DAG.
         """
-        if not isinstance(underflow_rule, UnderflowRule) or not isinstance(overflow_rule, OverflowRule):
-            raise TypeError("invalid clipping rule")
-        if not all(
-            isinstance(flag, bool) for flag in (reduce_transitive, use_support_bounds, allow_stochastic_diamonds)
-        ):
-            raise TypeError("reduction and diamond policies must be booleans")
+        validate_rules(underflow_rule, overflow_rule)
+        for flag in (reduce_transitive, use_support_bounds, allow_stochastic_diamonds):
+            require_instance(flag, bool, "reduction and diamond policies must be booleans")
         plan = _Plan(context, registry, step_ms, quantization)
         incoming, report, limits = presolve(
             context,
@@ -127,7 +126,7 @@ class AnalyticPropagator:
             (
                 law.values[0],
                 law.values[-1],
-                law._start,
+                law._start,  # pyright: ignore[reportPrivateUsage]
                 () if isinstance(law.values, range) else tuple(law.values),
                 law.stored_weights,
             )
@@ -161,8 +160,7 @@ class AnalyticPropagator:
         Return values in request order. The full graph executes even for an empty
         request. Only returned or explicitly retained results outlive traversal.
         """
-        if not callable(metric):
-            raise TypeError("expected a callable metric")
+        _validate_metric(metric)
         indices = tuple(integer(i) for i in event_ids)
         if any(not 0 <= i < len(self._plan.context.events) for i in indices):
             raise IndexError("event index outside graph")
@@ -192,7 +190,7 @@ class AnalyticPropagator:
                 if input_edge is not None
                 else np.frombuffer(block, dtype=np.uint64)
             )
-            pmf = DiscretePMF._canonical(support, weights, step, mass, offset)
+            pmf = DiscretePMF._canonical(support, weights, step, mass, offset)  # pyright: ignore[reportPrivateUsage]
             results[index] = metric(index, SimulatedEvent(pmf, below, above))
 
         self._native.visit(indices, collect)
@@ -207,8 +205,13 @@ class AnalyticPropagator:
             timestamp = plan.context.events[i].timestamp
             merged: DiscretePMF | None = None
             for source, edge in self._incoming[i]:
-                branch = results[source].pmf._convolve(plan.increments[edge], compact)
-                merged = branch if merged is None else merged._maximum(branch, compact)
+                parent = results[source].pmf
+                law = plan.increments[edge]
+                branch = parent._convolve(law, compact)  # pyright: ignore[reportPrivateUsage]
+                if merged is None:
+                    merged = branch
+                else:
+                    merged = merged._maximum(branch, compact)  # pyright: ignore[reportPrivateUsage]
             if merged is None:
                 merged = DiscretePMF.delta(timestamp.earliest, plan.step_ms)
             results[i] = merged.clip(timestamp.earliest, timestamp.latest, self.underflow_rule, self.overflow_rule)
@@ -238,6 +241,11 @@ class SimResult:
     realized: tuple[int, ...]
     durations: tuple[int, ...]
     cause_event: tuple[int, ...]
+
+
+def _validate_metric(metric: object) -> None:
+    if not callable(metric):
+        raise TypeError("expected a callable metric")
 
 
 def _seed(seed: int) -> int:

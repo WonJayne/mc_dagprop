@@ -1,6 +1,6 @@
 # mc_dagprop software architecture
 
-This software architecture description follows the [arc42 structure](https://arc42.org/overview/). It covers the library as a whole and focuses on the `mc_dagprop.ms` propagation path. The [seconds contract](semantics.md) and [millisecond guide](milliseconds.md) define the public interfaces.
+This software architecture description follows the [arc42 structure](https://arc42.org/overview/). It covers the library as a whole and focuses on the `mc_dagprop.ms` propagation path. The [millisecond guide](milliseconds.md) defines the supported API. The [archived seconds contract](semantics.md) documents historical results.
 
 ## 1. Introduction and goals
 
@@ -11,7 +11,7 @@ The priorities are correct time and survival semantics, explicit limits on analy
 ## 2. Constraints
 
 - The caller supplies a valid DAG, complete predecessor lists, stable indices and the chosen train orders. Each activity draws independently. Reusing a delay family shares its law. Reusing an upstream event shares its realization.
-- The 1.x interface uses seconds. The explicit `ms` namespace uses checked signed 64-bit milliseconds on one integral grid. Bucket width and event horizon are independent. Absolute inputs must align with the grid.
+- The 1.x package-root constructors are retired. The explicit `ms` namespace uses checked signed 64-bit milliseconds on one integral grid. Bucket width and event horizon are independent. Absolute inputs must align with the grid.
 - The analytical engine stores marginal distributions. It cannot reconstruct a joint law from two marginals. Monte Carlo keeps each realized event once per scenario.
 - The library has no infrastructure database, resource conflict resolver or dispatching policy.
 
@@ -65,7 +65,7 @@ Weighted reduction removes redundant path constraints. Support analysis then pro
 | [Integer products](../src/mc_dagprop/monte_carlo/_ms_products.hpp) | Share wide accumulation, dense and sparse products, exact remainder selection and per-run scratch storage |
 | [Native histograms](../src/mc_dagprop/monte_carlo/_ms_histogram.hpp) | Preserve logical ranges, sparse ticks, clipped counts and local losses |
 | [Serial analytical plan](../src/mc_dagprop/monte_carlo/_ms_plan.hpp) | Traverse certified edges in order and release each predecessor at its final use |
-| [Seconds analytical API](../src/mc_dagprop/analytic/) | Preserve the existing interface and supply continuous distribution construction |
+| [Historical analytical implementation](../src/mc_dagprop/analytic/) | Supply continuous law construction and retain the 1.x reference for migration and tests |
 
 ## 6. Runtime view
 
@@ -122,6 +122,10 @@ Dense products separate the logical grid from the [occupied interval](millisecon
 
 ## 9. Architecture decisions
 
+### Unit boundary
+
+The only supported propagation namespace is `mc_dagprop.ms`. Retiring the seconds constructors without reusing their root names prevents accidental thousandfold changes in duration. Validate the signed integer range before clipping. Keep continuous distribution parameters and explicit seconds conversion at the input boundary. A quantile selects an integer tick. A mean can lie between ticks and is returned as a rational number. The private seconds reference remains for regression checks.
+
 ### Native execution boundary
 
 The [P4–P8 agenda](millisecond-agenda.md#p4p8--native-analytical-execution) keeps graph validation, discrete law construction, presolve and the diamond decision in Python. A serial native executor receives the certified graph, ordered incoming edges, grid, time windows, policies and immutable increments. The sampler still uses the original graph. Moving a merge or a rounding step can change integer results.
@@ -166,7 +170,7 @@ No production rewrite is enabled. The frozen case supplied no certified candidat
 | Selected analytical evaluation | Match full traversal for every requested index, preserve unselected overflow checks and release intermediates on completion or exceptions |
 | Comparing two engines | Use matching discrete laws, inspect the equivalence domain and replay relevant bounds before interpreting differences |
 
-The [native execution tests](../test/test_ms_native.py) compare serial execution with the Python reference across clipping policies and selections. The [performance record](millisecond-agenda.md#native-execution-findings) separates instrumented phase costs, exact differential checks and paired end-to-end runs. Use the same output retention contract on both sides of a comparison.
+The [native execution tests](../test/test_ms_native.py) compare serial execution with the Python reference across clipping policies and selections. The [benchmark report](benchmarks.md) separates instrumented phase costs, exact differential checks and paired end-to-end runs. Use the same output retention contract on both sides of a comparison.
 
 The [presolve tests](../test/test_ms_presolve.py) exercise these contracts against small joint enumerations and path witnesses. The [kernel tests](../test/test_ms_kernels.py) check arithmetic, storage and sampling. The [sparse tests](../test/test_ms_sparse.py) check the native products against integer joint enumeration, including compact and direct execution, signed limits and loss policies. Measure performance separately from correctness. Record the graph version, laws, projection, grid, bounds, seeds, construction and run times, resource limits and incomplete cells.
 

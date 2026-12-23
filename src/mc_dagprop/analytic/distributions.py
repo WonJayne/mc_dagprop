@@ -16,7 +16,7 @@ type FloatArray = npt.NDArray[np.float64]
 type ContinuousQuantization = Literal["floor", "linear"]
 
 
-def _validate_quantization(quantization: ContinuousQuantization) -> None:
+def _validate_quantization(quantization: str) -> None:
     if quantization not in ("floor", "linear"):
         raise ValueError("quantization must be 'floor' or 'linear'")
 
@@ -27,7 +27,7 @@ def _linear_pmf(values: FloatArray, probabilities: FloatArray, means: FloatArray
     masses = np.zeros(len(values) + 1, dtype=np.float64)
     masses[:-1] += probabilities * (1.0 - fractions)
     masses[1:] += probabilities * fractions
-    support = np.append(values, values[-1] + step)
+    support = np.append(values, cast(np.float64, values[-1]) + step)
     return DiscretePMF(support, _normalise_masses(masses), step=step)
 
 
@@ -384,8 +384,13 @@ def _normalise_log_masses(log_masses: Iterable[float]) -> FloatArray:
 
 
 def gamma_pmf(
-    shape: float, scale: Second, step: int, start: Second, stop: Second,
-    *, quantization: ContinuousQuantization = "floor",
+    shape: float,
+    scale: Second,
+    step: int,
+    start: Second,
+    stop: Second,
+    *,
+    quantization: ContinuousQuantization = "floor",
 ) -> DiscretePMF:
     """Return a quantized, truncated gamma distribution.
 
@@ -428,14 +433,22 @@ def gamma_pmf(
     if quantization == "linear":
         if final_scaled_upper <= shape_value / 2.0:
             moment_logs = _deep_lower_tail_log_masses(shape_value + 1.0, scaled_lower_edges, scaled_upper_edges)
-            reference_mean = float(stop) * (shape_value / (shape_value + 1.0)) * math.exp(
-                _log_lower_incomplete_gamma_series_factor(shape_value + 1.0, final_scaled_upper)
-                - _log_lower_incomplete_gamma_series_factor(shape_value, final_scaled_upper)
+            reference_mean = (
+                float(stop)
+                * (shape_value / (shape_value + 1.0))
+                * math.exp(
+                    _log_lower_incomplete_gamma_series_factor(shape_value + 1.0, final_scaled_upper)
+                    - _log_lower_incomplete_gamma_series_factor(shape_value, final_scaled_upper)
+                )
             )
         else:
             moment_logs = tuple(
                 _gamma_interval_log_probability(shape_value + 1.0, float(lower), float(upper))
-                for lower, upper in zip(scaled_lower_edges, scaled_upper_edges, strict=True)
+                for lower, upper in zip(
+                    cast(Iterable[np.float64], scaled_lower_edges),
+                    cast(Iterable[np.float64], scaled_upper_edges),
+                    strict=True,
+                )
             )
             reference_mean = shape_value * scale_value
         means = lower_edges.copy()

@@ -1,5 +1,11 @@
 # Release Notes
 
+## Unreleased 2.x
+
+- Retire package-root seconds constructors. Use [mc_dagprop.ms](docs/milliseconds.md) and convert existing time quantities explicitly.
+- Share checked integer ticks and fixed-point delay laws between the serial native engines. Analytical propagation detects shared stochastic ancestry and requires opt-in for remaining approximations.
+- Add selected outputs, exact conditional statistics and last-use release. See the [benchmark results](docs/benchmarks.md) for workload-specific measurements.
+
 ## 1.0.1rc1
 
 - Aligns analytic propagation with the Büker--Seybold method by treating

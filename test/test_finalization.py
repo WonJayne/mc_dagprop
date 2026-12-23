@@ -6,7 +6,7 @@ import sys
 import numpy as np
 import pytest
 
-from mc_dagprop import (
+from mc_dagprop._legacy import (
     Activity,
     AnalyticContext,
     AnalyticPropagator,
@@ -84,7 +84,7 @@ def test_frontend_exponential_lambda_alias_is_removed() -> None:
 
 def test_package_root_imports_work_in_subprocess() -> None:
     code = (
-        "from mc_dagprop import "
+        "from mc_dagprop.ms import "
         "PropagationContext, DelayFamilyRegistry, MonteCarloPropagator, AnalyticPropagator; print('ok')"
     )
     completed = subprocess.run([sys.executable, "-c", code], check=True, text=True, capture_output=True)

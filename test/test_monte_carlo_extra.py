@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from mc_dagprop import Activity, DagContext, Event, EventTimestamp, GenericDelayGenerator, Simulator
+from mc_dagprop._legacy import Activity, DagContext, Event, EventTimestamp, GenericDelayGenerator, Simulator
 
 
 class BaseContextMixin:
