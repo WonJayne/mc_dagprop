@@ -75,7 +75,7 @@ def _reduce_merge(
     rank: dict[int, int],
     limits: SupportLimits,
     through: list[Predecessors],
-    upper: list[int],
+    overflow_risks: frozenset[int],
 ) -> Predecessors:
     """Walk backwards only as far as the earliest candidate source.
 
@@ -97,7 +97,7 @@ def _reduce_merge(
             low, high = limits[edge]
             # Never hide checked time overflow. A witness carries survival
             # from u already: counting a direct copy would square its mass.
-            if low == high and lag is not None and lag >= high and upper[u] + high <= MAX_TIME:
+            if low == high and lag is not None and lag >= high and edge not in overflow_risks:
                 removed.add(edge)
             else:
                 lag = low if lag is None else max(low, lag)
@@ -129,7 +129,7 @@ class _SupportAnalysis:
     """Forward pass over weighted predecessors, in topological order."""
 
     context: PropagationContext
-    increments: tuple[DiscretePMF, ...]
+    overflow_risks: frozenset[int]
     limits: SupportLimits
     underflow: UnderflowRule
     overflow: OverflowRule
@@ -172,11 +172,7 @@ class _SupportAnalysis:
             if inactive:
                 self.dominated.append(edge)
                 # A dominated time does not imply a redundant survival condition.
-                # Use stored endpoints here so zero bins cannot hide checked overflow.
-                if (
-                    state.full
-                    and self.context.events[source].timestamp.latest + self.increments[edge].values[-1] <= MAX_TIME
-                ):
+                if state.full and edge not in self.overflow_risks:
                     continue
             kept.append((source, edge))
             full = full and state.full
@@ -212,6 +208,14 @@ def presolve(
     rank = {node: i for i, node in enumerate(context.order)}
     ranges = {law: _support(law) for law in dict.fromkeys(increments)}
     limits = tuple(ranges[law] for law in increments)
+    # Both passes must preserve checked additions at logical endpoints.
+    # Positive support alone excludes zero-count ticks on either operand.
+    overflow_risks = frozenset(
+        edge
+        for preds in incoming
+        for source, edge in preds
+        if context.events[source].timestamp.latest + increments[edge].values[-1] > MAX_TIME
+    )
     kept = list(incoming)
     upper = [e.timestamp.earliest for e in context.events]
     through: list[Predecessors] = [() for _ in incoming]
@@ -222,7 +226,7 @@ def presolve(
         for source, _ in group:
             uses[source] += 1
     analysis = _SupportAnalysis(
-        context, increments, limits, underflow, overflow, use_support_bounds, [_State(t, t) for t in upper]
+        context, overflow_risks, limits, underflow, overflow, use_support_bounds, [_State(t, t) for t in upper]
     )
     removed: list[int] = []
     for node in context.order:
@@ -231,7 +235,7 @@ def presolve(
             continue
         bounds = context.events[node].timestamp
         if reduce_transitive and len(preds) > 1:
-            kept[node] = _reduce_merge(preds, context.order, rank, limits, through, upper)
+            kept[node] = _reduce_merge(preds, context.order, rank, limits, through, overflow_risks)
 
         # REMOVE kills entire realizations and preserves inequalities on
         # survivors. TRUNCATE below raises time, but an upper cap can cut

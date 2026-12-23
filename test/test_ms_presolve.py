@@ -340,6 +340,32 @@ def test_release_absorbs_an_arm_only_with_lower_truncation() -> None:
     assert removal.run()[-1].underflow == 2 * (ms.UNIT // 3)
 
 
+@pytest.mark.parametrize("reduce_transitive", [False, True])
+@pytest.mark.parametrize("use_support_bounds", [False, True])
+def test_transitive_witness_cannot_hide_zero_endpoint_overflow(
+    reduce_transitive: bool, use_support_bounds: bool
+) -> None:
+    limit = (1 << 63) - 1
+    # Both paths have a guaranteed lag of 5. The direct law also stores
+    # a zero at lag 12, beyond the signed time range after shifting.
+    ctx = graph([(limit - 10, limit)] * 3, [(0, 1, 5, 0), (1, 2, 0, 0), (0, 2, 5, 1)])
+    reg = ms.DelayFamilyRegistry()
+    reg.add_empirical(1, [0, 7], [1, 0])
+    model = ms.AnalyticPropagator.from_context(
+        ctx,
+        reg,
+        step_ms=1,
+        overflow_rule=ms.OverflowRule.REMOVE,
+        reduce_transitive=reduce_transitive,
+        use_support_bounds=use_support_bounds,
+    )
+    assert 2 not in model.presolve_report.removed_activities
+    with pytest.raises(OverflowError):
+        model.run()
+    with pytest.raises(OverflowError):
+        model._run_reference()
+
+
 def test_ties_keep_a_witness_and_do_not_hide_checked_overflow() -> None:
     limit = (1 << 63) - 1
     ctx = graph([(limit, limit)] * 3, [(0, 2, 0, 0), (1, 2, 0, 1)])
