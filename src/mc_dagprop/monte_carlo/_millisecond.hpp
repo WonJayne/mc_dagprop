@@ -64,12 +64,17 @@ inline Count total(const Array &a) {
     return sum;
 }
 
-inline Array round_bins(std::vector<Wide> &bins, Wide mass) {
+// Zero products have zero remainder and never win an award. Translating
+// all remaining indices equally preserves timestamp order for ties.
+inline Array round_bins(std::vector<Wide> &bins, Wide mass,
+                        std::size_t leading = 0, std::size_t trailing = 0) {
     auto [whole, fraction] = mass.divide();
     Count target = whole + (fraction > unit/2);
     std::size_t size = bins.size();
-    Array output(size);
-    auto *counts = output.mutable_data();
+    Array output(leading + size + trailing);
+    auto *counts = output.mutable_data() + leading;
+    std::fill_n(output.mutable_data(), leading, Count{0});
+    std::fill_n(counts + size, trailing, Count{0});
     for (std::size_t i=0; i<size; ++i) {
         auto [count, rem] = bins[i].divide();
         counts[i] = count;
@@ -86,33 +91,65 @@ inline Array round_bins(std::vector<Wide> &bins, Wide mass) {
     return output;
 }
 
+// Half-open occupied interval in the common grid. The input has already
+// been validated and has positive mass, so both scans have a sentinel.
+struct Occupied {
+    const Count *data;
+    std::size_t first, end;
+
+    Occupied(const Array &input, std::size_t offset)
+        : data(input.data()), first(offset), end(offset + input.size()) {
+        while (!*data) { ++data; ++first; }
+        while (!data[size()-1]) --end;
+    }
+
+    std::size_t size() const { return end - first; }
+
+    Count before(std::size_t tick) const {
+        return std::accumulate(data, data + (std::min(tick, end) - first), Count{0});
+    }
+};
+
 inline Array product(const Array &a, const Array &b, bool maximum, std::size_t offset) {
-    Wide mass;
-    mass.add_product(total(a), total(b));
+    const Count left_mass = total(a), right_mass = total(b);
     std::size_t n = a.size(), m = b.size();
     if (offset > n || (!maximum && offset)) throw std::invalid_argument("invalid overlap");
-    std::size_t size = maximum ? std::max(n, m+offset) : n+m-1;
-    const auto *x = a.data(), *y = b.data();
-    std::vector<Wide> bins(size);
+    const std::size_t size = maximum ? std::max(n, m+offset) : n+m-1;
+    if (!left_mass || !right_mass) {
+        Array zeros(size);
+        std::fill_n(zeros.mutable_data(), size, Count{0});
+        return zeros;
+    }
+    Wide mass;
+    mass.add_product(left_mass, right_mass);
+    Occupied x(a, 0), y(b, offset);
+    const auto first = maximum ? std::max(x.first, y.first) : x.first + y.first;
+    const auto end = maximum ? std::max(x.end, y.end) : x.end + y.end - 1;
+    std::vector<Wide> bins(end - first);
     if (maximum) {
-        Count left = 0, right = 0;
-        for (std::size_t i=0; i<size; ++i) {
-            Count u = i<n ? x[i] : 0;
-            Count v = i>=offset && i-offset<m ? y[i-offset] : 0;
+        // Earlier ticks cannot be a maximum, but their cumulative mass
+        // still multiplies the other arm, including after REMOVE.
+        Count left = x.before(first), right = y.before(first);
+        for (std::size_t i=first; i<end; ++i) {
+            Count u = i<x.end ? x.data[i-x.first] : 0;
+            Count v = i<y.end ? y.data[i-y.first] : 0;
             right += v;
-            bins[i].add_product(u, right);
-            bins[i].add_product(v, left);
+            bins[i-first].add_product(u, right);
+            bins[i-first].add_product(v, left);
             left += u;
         }
     } else {
-        if (n > m) { std::swap(n,m); std::swap(x,y); }
-        for (std::size_t i=0; i<n; ++i) {
-            if (!x[i]) continue;
-            for (std::size_t j=0; j<m; ++j)
-                bins[i+j].add_product(x[i], y[j]);
+        // Preserve the outer operand chosen by the dense dispatcher.
+        // A short gapped law may be wider than the trimmed parent. Its
+        // empty shifts must still skip entire passes over the parent.
+        if (n > m) std::swap(x,y);
+        for (std::size_t i=0; i<x.size(); ++i) {
+            if (!x.data[i]) continue;
+            for (std::size_t j=0; j<y.size(); ++j)
+                bins[i+j].add_product(x.data[i], y.data[j]);
         }
     }
-    return round_bins(bins, mass);
+    return round_bins(bins, mass, first, size-end);
 }
 
 using Incoming = std::vector<std::vector<std::pair<std::size_t,std::size_t>>>;

@@ -48,6 +48,29 @@ Both one-second profiles produced zero certified common additive prefixes. All f
 
 Against baseline `73b4039`, the frozen empirical 1 ms trace stored 37.19 million bins across just 1,071 completed events. Only 7.81 million carried positive mass. The revised run stored 22.72 million bins for all 2,000 events and matched the integer reference on all four grids. The 1 ms median of three public propagation runs was 4.20 s at 424 MB peak working set on Windows x64 CPython 3.12.5. The baseline exceeded 2 GB before completion. Construction was measured separately. The same 110 unresolved merges remain. These measurements cover the bounded empirical case, with explicit approximation enabled.
 
+## Duration-dependent bounded empirical profile
+
+1. Freeze the 1 ms central profile, graph, one-hour REMOVE windows, two presolve passes, dependency policy and 128 targets at `1670abd`. Keep the previous fixed-delay law separate. No calibration or diamond changes.
+2. Reproduce the last-use traversal and scoring in a fresh process. Check per-event integer results, local losses, presolve and all arrival metrics before interpreting timing. Cross-check the traversal against the public API on a feasible grid.
+3. Separate construction, convolution, maximum, clipping, scoring and support growth. Measure peak working set and distinguish live storage from cumulative work. Compare with a coarser grid and the previous fixed-delay law.
+4. Profile native arithmetic and rounding on representative operands. Test hypotheses in isolation, preserving the original kernels as reference. Require exact equivalence before crediting any improvement. Record reproducible evidence and prioritize generic work by measured cost.
+
+### Findings on the central profile
+
+The original 106.42 s last-use run reproduced in 99.29 s, including arrival scoring. In a separate trace, convolution took 87.86 s of 102.16 s in measured operations. Scoring took 8.15 s, maximum 4.00 s and clipping 2.15 s. Construction took a further 0.10 s including presolve. These are workload-specific observations on a shared Windows x64 host.
+
+Duration-dependent offsets led to 1,896 dense event results. Across 2,000 events the trace counted 3.680 billion stored bins, including 1.120 billion positive bins and 2.557 billion trailing dense zeros. The earlier fixed absolute delay law had only 22.72 million stored bins. The stock and instrumented runs agreed on all event counts, timestamps, totals, local losses and the presolve report. Both grids reproduced the 128 frozen arrival rows.
+
+The initial probe bounded dense convolution by the occupied interval while preserving logical support, checked overflow and deterministic rounding. Restoring external zeros gave identical arrays in eight paired probes. Seven were faster, with ratios ranging from 0.95× to 3.38×. The private study remains outside the repository.
+
+### P1 and P2 — exact occupied intervals
+
+The native kernel validates both inputs, finds the nonzero endpoints and bounds the 128-bit workspace, convolution, maximum and remainder selection by the possible product interval. Maximum includes earlier surviving mass in its initial cumulative counts. The full output grid and all clipping policies remain unchanged. See [dense products](milliseconds.md#occupied-intervals-in-dense-products).
+
+The 1 ms central case, 100 ms control and 1 ms fixed-delay stress case matched all 6,000 baseline event fingerprints, including timestamps, structural zeros, count totals and local losses. The stress case exercised upper REMOVE at 1,061 events and produced the same 339 empty distributions. The central trace spent 41.71 s on convolution versus 87.86 s previously, and 2.78 s on maximum versus 4.00 s. These component measurements exclude verification and are separate from traversal timings.
+
+In separate 1 ms last-use runs including scoring, the central profile took 84.05 s versus the original 106.42 s (99.29 s on a second pre-change run). Stronger disturbances took 82.64 s versus 100.41 s. The mild case took 30.65 s versus 30.01 s. These are individual measurements on a shared host. The approach still pays for validation, full output buffers and scoring.
+
 ## Acceptance
 
 All changes stay on a work branch. Record test results, benchmark environment, outstanding constraints and follow-up decisions. No release or merge as part of this work.

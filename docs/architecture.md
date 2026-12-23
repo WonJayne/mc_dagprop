@@ -115,6 +115,8 @@ Presolve runs once at analytical construction. Both passes and the equivalence c
 
 A five-atom increment can still produce a broad arrival distribution. Distinct minimum durations, releases and maxima combine many shifted supports. On a fine grid these shifts coincide less often. Retaining every zero-count time through successive products creates additional work even after the corresponding probability has rounded to zero. The [storage policy](milliseconds.md#sparse-execution-policy) uses native ordered products and compact intermediate supports. Clipping still reports local losses in integer counts. A faster evaluation leaves the dependence approximation unchanged.
 
+Dense products separate the logical grid from the [occupied interval](milliseconds.md#occupied-intervals-in-dense-products). The kernel derives the interval from the current counts on each call, so shifts and clipping need no cached metadata. This keeps the full immutable output while reducing the size of the 128-bit workspace. The [dense interval tests](../test/test_ms_occupied.py) check both operations against integer enumeration, including empty inputs, partial survival, single counts and ties.
+
 ## 9. Architecture decisions
 
 | Decision | Reason and consequence |

@@ -65,6 +65,14 @@ Clipping conserves the incoming count exactly across retained, underflow and ove
 
 Dense grids use a Python range for support and immutable uint64 counts. Read `pmf.values` as a sorted sequence of integer milliseconds. Depending on storage it can be a range, a tuple or a read-only memoryview over packed int64 timestamps. Use `tuple(pmf.values)` for an explicit copy. The native extension must be rebuilt when upgrading a source checkout. A complete inclusive hour at step_ms=1 takes 28,800,008 bytes for its weights. Construct it with `DiscretePMF.dense(origin_ms, counts, step_ms=1)` and register an extra-delay law with `registry.add_pmf(activity_type, law)`. Exact shifts share the buffer. The plan caches equivalent activity laws by type and base duration. Disjoint or irregular supports keep explicit times. Dense and sparse products share 128-bit accumulation and deterministic remainder selection. It is still quadratic for two wide dense supports. The native sampler draws uniformly over integer counts and caches cumulative weights. Seeds reproduce runs within this backend. They do not couple draws to the seconds backend.
 
+### Occupied intervals in dense products
+
+The native kernel validates both count arrays and finds their first and last nonzero ticks. It allocates wide accumulators and rounds only within the possible output interval. The returned histogram still contains every logical tick, including exterior zeros. This preserves shifts, checked timestamp arithmetic, clipping boundaries and the public support.
+
+For sums, add the two first ticks and the two last ticks. For maxima, take the later first tick and the later last tick. Initialize each cumulative count with the mass strictly before the first possible maximum. This includes all surviving mass of an earlier, disjoint arm. After `REMOVE` that mass can be less than `UNIT`. An entirely removed input produces a zero product on the full grid.
+
+The product target uses the original totals. Excluded bins have zero remainders and cannot receive a rounding award. Translating every remaining index equally preserves the earlier-timestamp tie break. No positive count is excluded, even at one quantum. Validation and result storage still scale with the logical grid width.
+
 ### Sparse execution policy
 
 Direct `convolve` and `maximum` calls retain their structural support, including zero counts. Inside an analytical run, sparse products can omit exact zeros after integer rounding. There is no positive probability threshold. If a later addition might exceed the time range, the plan disables this compaction to preserve checked overflow. Compare results by positive time/count pairs, total mass and each local loss. Avoid relying on a particular number of zero bins.
