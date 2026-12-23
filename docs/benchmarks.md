@@ -1,0 +1,52 @@
+# Serial analytical performance
+
+**The gain depends on the workload.** Relative to P3 (`17fd18a`), P8 (`66435b6`) reduced elapsed time for bounded Chur–Arosa at 1 ms by 61%. On the public 200-event empirical chains the speedup ranged from 1.77× to 2.04×. Dense exponential chains at 100 and 250 ms were effectively unchanged. These comparisons measure analytical propagation. They do not establish a speedup for Monte Carlo, model construction or the retired seconds interface.
+
+## Chur–Arosa
+
+The frozen private DAG contains 2,000 events and 3,193 activities. Both runs use duration-dependent synthetic laws, lower TRUNCATE, one-hour upper REMOVE, both presolve passes and explicit acceptance of shared stochastic ancestry. Central presolve removed 1,128 activities and flagged 47 merges. The same 128 arrivals were scored after releasing intermediate results at last use. P3 used the study traversal and full-grid statistics. P8 used the public `evaluate` callback and stored counts. Neither retains every distribution.
+
+| Order | P3 elapsed | P8 elapsed | P3 peak | P8 peak | Ratio |
+|---|---:|---:|---:|---:|---:|
+| P3 then P8 | 43.11 s | 15.47 s | 285.79 MB | 194.52 MB | 2.79× |
+| P8 then P3 | 38.18 s | 16.14 s | 285.79 MB | 194.17 MB | 2.37× |
+| Mean | 40.65 s | 15.81 s | 285.79 MB | 194.35 MB | 2.57× |
+
+The ratio uses unrounded mean wall times. Peak process working set fell 32%. Measurements include scoring and exclude construction, hashing and report writing. One intermediate run with the optimized products and Python traversal took 18.94 s. Crediting the full improvement to native traversal would overstate its contribution. See the [native profile and decisions](millisecond-agenda.md#native-execution-findings). Earlier 106 s runs predate P1–P3 and were taken separately on a shared machine. They are historical observations, unsuitable as a paired baseline.
+
+| Disturbance profile | P8 wall time | Analytical mean | Frozen MC mean | Analytical P95 | Frozen MC P95 |
+|---|---:|---:|---:|---:|---:|
+| Mild | 8.08 s | 43.966 s | 43.956 s | 116.220 s | 116.307 s |
+| Central | 15.81 s | 90.890 s | 90.849 s | 224.125 s | 224.240 s |
+| Stronger | 20.06 s | 131.753 s | 131.708 s | 309.817 s | 309.925 s |
+
+Mild and stronger are single observations. Monte Carlo values are the previous 20,000-seed results per profile. No new calibration or dependence correction was applied. The synthetic profiles do not establish accuracy on operational data.
+
+### Correctness controls
+
+- All 6,000 event fingerprints and presolve report digests matched P3 for central 1 ms, central 100 ms and fixed-delay 1 ms. Each event comparison covers all logical timestamps, every integer count, total survival and both local losses.
+- The bounded profiles had no observed removal. The fixed-delay stress case retained 1,061 upper losses and 339 empty distributions. A single scoring-free traversal took 2.77 s on P5 with the original P3 products and 2.27 s on P8. Peak memory rose from 82.6 to 83.8 MB.
+- All 384 arrival comparisons matched loss and P95. The largest mean difference from the old floating-point reports was below 6e-14 s. The new summaries use integer counts and exact rational means before presentation.
+
+## Public full-retention benchmark
+
+Run [benchmark_ms.py](../scripts/benchmark_ms.py) against a separate release build of each revision using the same interpreter. Use this revision of the script for both builds. Run from outside the checkout with the desired wheel installed. Verify the final digest on every line before comparing measurements.
+
+```bash
+python /path/to/scripts/benchmark_ms.py
+```
+
+Each cell warms up once, then takes the median of 11 full `run()` calls. The table averages those medians from two fresh processes per build, in P3, P8, P8, P3 order. No scoring, setup or hashing is timed. The digest matched across all four processes for every workload. Main timings were collected on Windows x64, CPython 3.12.5, NumPy 2.4.3 and MSVC 14.44 release builds with one OpenBLAS thread. Small differences are sensitive to host load.
+
+| Increment | Events | Grid | P3 | P8 | Ratio |
+|---|---:|---:|---:|---:|---:|
+| Exponential | 40 | 1000 ms | 3.676 ms | 2.717 ms | 1.35× |
+| Exponential | 40 | 250 ms | 21.499 ms | 21.646 ms | 0.99× |
+| Exponential | 40 | 100 ms | 120.192 ms | 120.356 ms | 1.00× |
+| Exponential | 2 | 1 ms | 0.121 ms | 0.062 ms | 1.95× |
+| Empirical | 200 | 1000 ms | 36.178 ms | 17.767 ms | 2.04× |
+| Empirical | 200 | 250 ms | 29.116 ms | 16.413 ms | 1.77× |
+| Empirical | 200 | 100 ms | 31.781 ms | 17.159 ms | 1.85× |
+| Empirical | 200 | 1 ms | 34.029 ms | 18.235 ms | 1.87× |
+
+The empirical atoms are multiples of 15 s. Refining the grid preserves sparse supports here, unlike the duration-dependent Chur–Arosa laws. The two-event exponential case mainly measures a shift of one law. It is not representative of a long chain of dense convolutions. Wide dense-by-dense products remain quadratic. Parallel execution is deferred.
