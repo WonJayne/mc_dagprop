@@ -8,11 +8,12 @@ from dataclasses import dataclass
 from fractions import Fraction
 from types import MappingProxyType
 
+from mc_dagprop._mass import from_binary
 from mc_dagprop.analytic.distributions import ContinuousQuantization, exponential_pmf, gamma_pmf
 from mc_dagprop.frontend import PropagationContext as SecondsContext
 from mc_dagprop.frontend import validated_order
 
-from ._pmf import MAX_TIME, UNIT, DiscretePMF, allocate, grid, integer, relative_counts, time_ms
+from ._pmf import MAX_TIME, UNIT, DiscretePMF, grid, integer, relative_counts, time_ms
 
 HOUR_MS = 60 * 60 * 1000
 
@@ -191,15 +192,7 @@ class DelayFamilyRegistry:
                 if shape is None
                 else gamma_pmf(shape, width, 1, 0, stop, quantization=projection)
             )
-            # Float denominators are powers of two. Convert once to common
-            # integer units so largest-remainder ties stay exact across bins.
-            denominator = max(float(p).as_integer_ratio()[1] for p in law.probabilities)
-            numerators = []
-            for probability in law.probabilities:
-                n, d = float(probability).as_integer_ratio()
-                numerators.append(n * (denominator // d))
-            total = sum(numerators)
-            counts = allocate([n * UNIT for n in numerators], total, UNIT)
+            counts = from_binary(map(float,law.probabilities),UNIT)
             return DiscretePMF.dense(0, counts, step)
 
         self._add(activity_type, continuous)

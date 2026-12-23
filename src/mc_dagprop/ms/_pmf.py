@@ -11,6 +11,7 @@ from typing import cast
 import numpy as np
 import numpy.typing as npt
 
+from mc_dagprop._mass import allocate
 from mc_dagprop.analytic import OverflowRule, UnderflowRule
 from mc_dagprop.monte_carlo._core import _ms_product
 
@@ -38,19 +39,6 @@ def grid(step_ms: int) -> int:
     if time_ms(step_ms) <= 0:
         raise ValueError("step_ms must be positive")
     return step_ms
-
-
-def allocate(numerators: list[int], denominator: int, target: int) -> list[int]:
-    """Largest remainders, breaking ties by increasing support time."""
-    counts = [n // denominator for n in numerators]
-    missing = target - sum(counts)
-    if missing:
-        order = sorted(range(len(counts)), key=lambda i: numerators[i] % denominator, reverse=True)
-        for i in order[:missing]:
-            counts[i] += 1
-    if sum(counts) != target:
-        raise ArithmeticError("inconsistent integer mass allocation")
-    return counts
 
 
 def relative_counts(masses: Iterable[int | float | Fraction]) -> list[int]:
