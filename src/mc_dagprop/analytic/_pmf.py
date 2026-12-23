@@ -56,6 +56,9 @@ class DiscretePMF:
 
     @staticmethod
     def _canonical_arrays(values: FloatArray, probabilities: FloatArray) -> tuple[FloatArray, FloatArray]:
+        # Generated grids are already sorted and have no near-duplicates.
+        if np.all(np.diff(values) > 1e-12):
+            return values, probabilities
         order = np.argsort(values, kind="stable")
         sorted_values = values[order]
         sorted_probabilities = probabilities[order]

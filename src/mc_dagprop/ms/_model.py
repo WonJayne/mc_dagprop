@@ -12,7 +12,7 @@ from mc_dagprop.analytic.distributions import ContinuousQuantization, exponentia
 from mc_dagprop.frontend import PropagationContext as SecondsContext
 from mc_dagprop.frontend import validated_order
 
-from ._pmf import MAX_TIME, DiscretePMF, grid, integer, relative_counts, time_ms
+from ._pmf import MAX_TIME, UNIT, DiscretePMF, allocate, grid, integer, relative_counts, time_ms
 
 HOUR_MS = 60 * 60 * 1000
 
@@ -139,6 +139,18 @@ class DelayFamilyRegistry:
         law = DiscretePMF.empirical(support, masses, 1)
         self._add(activity_type, lambda _base, step, _q: DiscretePMF(law.values, law.counts(), step))
 
+    def add_pmf(self, activity_type: int, law: DiscretePMF) -> None:
+        """Register an immutable integer distribution of absolute extra delay."""
+        if not isinstance(law, DiscretePMF) or law.total_mass != UNIT or law.values[0] < 0:
+            raise ValueError("expected a normalized nonnegative delay PMF")
+
+        def fixed(_base: int, step: int, _projection: ContinuousQuantization) -> DiscretePMF:
+            if step != law.step_ms:
+                raise ValueError("registered PMF grid does not match step_ms")
+            return law
+
+        self._add(activity_type, fixed)
+
     def add_constant(self, activity_type: int, factor: float) -> None:
         _parameter(factor, positive=False)
         ratio = Fraction(str(factor))
@@ -179,8 +191,16 @@ class DelayFamilyRegistry:
                 if shape is None
                 else gamma_pmf(shape, width, 1, 0, stop, quantization=projection)
             )
-            counts = relative_counts(map(float, law.probabilities))
-            return DiscretePMF(range(0, len(counts) * step, step), counts, step)
+            # Float denominators are powers of two. Convert once to common
+            # integer units so largest-remainder ties stay exact across bins.
+            denominator = max(float(p).as_integer_ratio()[1] for p in law.probabilities)
+            numerators = []
+            for probability in law.probabilities:
+                n, d = float(probability).as_integer_ratio()
+                numerators.append(n * (denominator // d))
+            total = sum(numerators)
+            counts = allocate([n * UNIT for n in numerators], total, UNIT)
+            return DiscretePMF.dense(0, counts, step)
 
         self._add(activity_type, continuous)
 

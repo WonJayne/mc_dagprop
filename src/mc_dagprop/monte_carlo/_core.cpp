@@ -5,6 +5,7 @@
 #include <pybind11/stl.h>
 
 #include <_custom_rng.hpp>
+#include "_millisecond.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <cmath>
@@ -798,6 +799,7 @@ public:
 
 // ── Python Bindings ─────────────────────────────────────────────────────
 PYBIND11_MODULE(_core, m) {
+    millisecond::bind(m);
     m.doc() = "Core Monte-Carlo DAG-propagation simulator";
 
     // EventTimestamp

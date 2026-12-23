@@ -123,3 +123,17 @@ class MonteCarloPropagator:
     def run_many(self, seeds: Iterable[int]) -> list[SimResult]: ...
 
 Simulator = MonteCarloPropagator
+
+def _ms_product(a: NDArray[np.uint64], b: NDArray[np.uint64], maximum: bool, offset: int) -> NDArray[np.uint64]: ...
+
+class _MillisecondSampler:
+    def __init__(
+        self,
+        releases: Sequence[int],
+        order: Sequence[int],
+        incoming: Sequence[Sequence[tuple[int, int]]],
+        edges: Sequence[int],
+        laws: Sequence[tuple[int, int, Sequence[int], NDArray[np.uint64]]],
+    ) -> None: ...
+    def run(self, seed: int) -> tuple[list[int], list[int]]: ...
+    def run_many(self, seeds: Sequence[int]) -> list[tuple[list[int], list[int]]]: ...

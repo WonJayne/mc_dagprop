@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from random import Random
 from typing import Self
 
 from mc_dagprop.analytic import OverflowRule, UnderflowRule
 from mc_dagprop.analytic.distributions import ContinuousQuantization
 from mc_dagprop.frontend import EquivalenceDomainError
+from mc_dagprop.monte_carlo._core import _MillisecondSampler
 
 from ._model import DelayFamilyRegistry, Predecessors, PropagationContext
 from ._pmf import UNIT, DiscretePMF, SimulatedEvent, grid, integer, time_ms
@@ -42,8 +42,14 @@ class _Plan:
         incoming = dict(context.precedence_list)
         object.__setattr__(self, "incoming", tuple(incoming.get(i, ()) for i in range(len(context.events))))
         activities = sorted(context.activities.values(), key=lambda a: a.idx)
-        increments = tuple(registry.increment_pmf(a, step_ms, quantization=quantization) for a in activities)
-        object.__setattr__(self, "increments", increments)
+        cache: dict[tuple[int, int], DiscretePMF] = {}
+        increments: list[DiscretePMF] = []
+        for activity in activities:
+            key = activity.activity_type, activity.minimal_duration
+            if key not in cache:
+                cache[key] = registry.increment_pmf(activity, step_ms, quantization=quantization)
+            increments.append(cache[key])
+        object.__setattr__(self, "increments", tuple(increments))
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,18 +119,15 @@ class SimResult:
     durations: tuple[int, ...]
 
 
-def _sample(law: DiscretePMF, rng: Random) -> int:
-    draw = rng.randrange(UNIT)
-    for value, count in zip(law.values, law.counts(), strict=True):
-        if draw < count:
-            return value
-        draw -= count
-    raise ArithmeticError("increment mass must equal UNIT")
+def _seed(seed: int) -> int:
+    if not 0 <= integer(seed) <= UNIT:
+        raise ValueError("seed outside uint64")
+    return seed
 
 
 @dataclass(frozen=True, slots=True)
 class MonteCarloPropagator:
-    _plan: _Plan
+    _sampler: _MillisecondSampler
 
     @classmethod
     def from_context(
@@ -135,18 +138,26 @@ class MonteCarloPropagator:
         step_ms: int = 1000,
         quantization: ContinuousQuantization = "floor",
     ) -> Self:
-        return cls(_Plan(context, registry, step_ms, quantization))
+        plan = _Plan(context, registry, step_ms, quantization)
+        indices = {law: i for i, law in enumerate(dict.fromkeys(plan.increments))}
+        inputs = [
+            (law.values[0], step_ms, () if isinstance(law.values, range) else law.values, law.weights)
+            for law in indices
+        ]
+        return cls(
+            _MillisecondSampler(
+                [event.timestamp.earliest for event in context.events],
+                context.order,
+                plan.incoming,
+                [indices[law] for law in plan.increments],
+                inputs,
+            )
+        )
 
     def run(self, seed: int) -> SimResult:
-        if not 0 <= integer(seed) <= UNIT:
-            raise ValueError("seed outside uint64")
-        rng = Random(seed)
-        durations = tuple(_sample(law, rng) for law in self._plan.increments)
-        realized = [event.timestamp.earliest for event in self._plan.context.events]
-        for i in self._plan.context.order:
-            for src, edge in self._plan.incoming[i]:
-                realized[i] = max(realized[i], time_ms(realized[src] + durations[edge]))
-        return SimResult(tuple(realized), durations)
+        realized, durations = self._sampler.run(_seed(seed))
+        return SimResult(tuple(realized), tuple(durations))
 
     def run_many(self, seeds: Iterable[int]) -> tuple[SimResult, ...]:
-        return tuple(self.run(seed) for seed in seeds)
+        samples = self._sampler.run_many([_seed(seed) for seed in seeds])
+        return tuple(SimResult(tuple(r), tuple(d)) for r, d in samples)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterable
 from dataclasses import dataclass
 from fractions import Fraction
@@ -11,6 +12,7 @@ import numpy as np
 import numpy.typing as npt
 
 from mc_dagprop.analytic import OverflowRule, UnderflowRule
+from mc_dagprop.monte_carlo._core import _ms_product
 
 UNIT = (1 << 64) - 1
 MAX_TIME = (1 << 63) - 1
@@ -75,7 +77,7 @@ def relative_counts(masses: Iterable[int | float | Fraction]) -> list[int]:
 class DiscretePMF:
     """Immutable, sorted histogram. Counts may sum to less than UNIT after removal."""
 
-    values: tuple[int, ...]
+    values: range | tuple[int, ...]
     weights: Weights
     step_ms: int
     total_mass: int
@@ -93,10 +95,44 @@ class DiscretePMF:
             raise ValueError("empty histogram or excessive mass")
         support = tuple(sorted(bins))
         counts = np.fromiter((bins[t] for t in support), dtype=np.uint64)
-        object.__setattr__(self, "values", support)
+        compact = range(support[0], support[-1] + step, step)
+        dense = support[-1] - support[0] == step * (len(support) - 1)
+        object.__setattr__(self, "values", compact if dense else support)
         object.__setattr__(self, "weights", np.frombuffer(counts.tobytes(), dtype=np.uint64))
         object.__setattr__(self, "step_ms", step)
         object.__setattr__(self, "total_mass", total)
+
+    @classmethod
+    def _canonical(cls, support: range | tuple[int, ...], weights: Weights, step: int, total: int) -> DiscretePMF:
+        """Use only for internal operations on validated, immutable buffers."""
+        result = object.__new__(cls)
+        object.__setattr__(result, "values", support)
+        object.__setattr__(result, "weights", weights)
+        object.__setattr__(result, "step_ms", step)
+        object.__setattr__(result, "total_mass", total)
+        return result
+
+    @classmethod
+    def dense(cls, origin_ms: int, counts: Iterable[int], step_ms: int = 1000) -> DiscretePMF:
+        """Store consecutive counts without materializing their timestamps."""
+        origin = time_ms(origin_ms, grid(step_ms))
+        total = 0
+
+        def checked() -> Iterable[int]:
+            nonlocal total
+            for count in counts:
+                if integer(count) < 0 or count > UNIT - total:
+                    raise ValueError("invalid count or total")
+                total += count
+                yield count
+
+        array = np.fromiter(iter(checked()), dtype=np.uint64)
+        if not array.size:
+            raise ValueError("empty histogram")
+        end = time_ms(origin + (len(array) - 1) * step_ms)
+        return cls._canonical(
+            range(origin, end + step_ms, step_ms), np.frombuffer(array.tobytes(), dtype=np.uint64), step_ms, total
+        )
 
     @classmethod
     def delta(cls, value: int, step_ms: int = 1000) -> DiscretePMF:
@@ -118,7 +154,20 @@ class DiscretePMF:
 
     def shift(self, delta_ms: int) -> DiscretePMF:
         delta = time_ms(delta_ms, self.step_ms)
-        return DiscretePMF((t + delta for t in self.values), self.counts(), self.step_ms)
+        origin = time_ms(self.values[0] + delta)
+        end = time_ms(self.values[-1] + delta)
+        support = (
+            range(origin, end + self.step_ms, self.step_ms)
+            if isinstance(self.values, range)
+            else tuple(t + delta for t in self.values)
+        )
+        return self._canonical(support, self.weights, self.step_ms, self.total_mass)
+
+    def _dense_product(self, other: DiscretePMF, origin: int, maximum: bool, offset: int = 0) -> DiscretePMF:
+        counts = _ms_product(self.weights, other.weights, maximum, offset)
+        total = (self.total_mass * other.total_mass + UNIT // 2) // UNIT
+        support = range(origin, origin + len(counts) * self.step_ms, self.step_ms)
+        return self._canonical(support, np.frombuffer(counts.tobytes(), dtype=np.uint64), self.step_ms, total)
 
     def _product(self, other: DiscretePMF, bins: dict[int, int]) -> DiscretePMF:
         target = (self.total_mass * other.total_mass + UNIT // 2) // UNIT
@@ -128,6 +177,14 @@ class DiscretePMF:
     def convolve(self, other: DiscretePMF) -> DiscretePMF:
         if self.step_ms != other.step_ms:
             raise ValueError("different grids")
+        if len(self.values) == 1 and self.total_mass == UNIT:
+            return other.shift(self.values[0])
+        if len(other.values) == 1 and other.total_mass == UNIT:
+            return self.shift(other.values[0])
+        if isinstance(self.values, range) and isinstance(other.values, range):
+            origin = time_ms(self.values[0] + other.values[0])
+            _ = time_ms(self.values[-1] + other.values[-1])
+            return self._dense_product(other, origin, False)
         bins: dict[int, int] = {}
         right = tuple(zip(other.values, other.counts(), strict=True))
         for x, a in zip(self.values, self.counts(), strict=True):
@@ -138,6 +195,11 @@ class DiscretePMF:
     def maximum(self, other: DiscretePMF) -> DiscretePMF:
         if self.step_ms != other.step_ms:
             raise ValueError("different grids")
+        if isinstance(self.values, range) and isinstance(other.values, range):
+            first, second = (self, other) if self.values[0] <= other.values[0] else (other, self)
+            offset = (second.values[0] - first.values[0]) // self.step_ms
+            if offset <= len(first.values):
+                return first._dense_product(second, first.values[0], True, offset)
         x = dict(zip(self.values, self.counts(), strict=True))
         y = dict(zip(other.values, other.counts(), strict=True))
         left = right = 0
@@ -172,6 +234,32 @@ class DiscretePMF:
             raise ValueError("inverted bounds")
         if not isinstance(underflow_rule, UnderflowRule) or not isinstance(overflow_rule, OverflowRule):
             raise TypeError("invalid clipping rule")
+        if self.total_mass and lower <= self.values[0] and self.values[-1] <= upper:
+            return SimulatedEvent(self)
+        if isinstance(self.values, range):
+            i, j = bisect_left(self.values, lower), bisect_right(self.values, upper)
+            low = int(self.weights[:i].sum(dtype=np.uint64))
+            high = int(self.weights[j:].sum(dtype=np.uint64))
+            if (
+                i < j
+                and self.total_mass > low + high
+                and underflow_rule is not UnderflowRule.REDISTRIBUTE
+                and overflow_rule is not OverflowRule.REDISTRIBUTE
+            ):
+                inside = self.weights[i:j].copy()
+                if underflow_rule is UnderflowRule.TRUNCATE:
+                    inside[0] = int(inside[0]) + low
+                    low = 0
+                if overflow_rule is OverflowRule.TRUNCATE:
+                    inside[-1] = int(inside[-1]) + high
+                    high = 0
+                pmf = self._canonical(
+                    self.values[i:j],
+                    np.frombuffer(inside.tobytes(), dtype=np.uint64),
+                    self.step_ms,
+                    self.total_mass - low - high,
+                )
+                return SimulatedEvent(pmf, low, high)
         kept: dict[int, int] = {}
         low = high = 0
         for t, weight in zip(self.values, self.counts(), strict=True):
