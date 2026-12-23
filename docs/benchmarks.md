@@ -41,6 +41,28 @@ Monte Carlo took about **one quarter of the time** for these summaries. The publ
 
 The pooled quantile uses all surviving arrival delays. Per-arrival differences use the analytical marginal as the comparison point. Neither method is ground truth for this graph. Monte Carlo samples the shared ancestors directly but has sampling noise, particularly in tails. Propagation computes integer marginals with rounding and the 47 accepted independence approximations. No removal occurred in the bounded case. The earlier P3/P8 timing session above ran faster on the shared host. Use only within-session ratios.
 
+### Bucket width on the bounded central case
+
+Each row uses two fresh processes per engine in MC–analytic–analytic–MC order on the same Windows host. Each MC run uses one of the two 10,000-scenario seed blocks above. Times average the two evaluations including survival and scoring, excluding setup and I/O. Raw MC only samples and returns results. Host load varied, particularly in the last row. Speedups compare scored wall times within each row.
+
+| Width | Propagation | MC 10,000 | Raw MC | Speedup | Pooled propagation mean / P95 |
+|---:|---:|---:|---:|---:|---:|
+| 10 ms | 1.833 s | 5.613 s | 3.657 s | 3.1× | 90.826 / 224.020 s |
+| 100 ms | 0.186 s | 5.342 s | 3.512 s | 28.7× | 90.151 / 223.000 s |
+| 250 ms | 0.151 s | 5.637 s | 3.650 s | 37.3× | 88.956 / 221.000 s |
+| 1000 ms | 0.065 s | 7.855 s | 5.135 s | 120.7× | 83.233 / 212.000 s |
+
+Each pair below gives the mean absolute difference in seconds for arrival means and arrival P95s across the 128 targets. MC differences are calculated separately for each block and then averaged. The fixed references use the earlier 1 ms results above.
+
+| Width | vs same-grid MC | vs 1 ms MC | vs 1 ms propagation |
+|---:|---:|---:|---:|
+| 10 ms | 0.375 / 0.988 | 0.376 / 0.995 | 0.063 / 0.069 |
+| 100 ms | 0.374 / 0.988 | 0.713 / 1.271 | 0.739 / 0.801 |
+| 250 ms | 0.374 / 0.978 | 1.898 / 2.306 | 1.934 / 2.110 |
+| 1000 ms | 0.370 / 0.941 | 7.616 / 8.408 | 7.657 / 8.239 |
+
+Both engines share the grid. The study rounds event releases and durations to the nearest tick and floors duration-dependent empirical delay atoms to whole ticks. Coarsening therefore changes inputs and can systematically reduce delays across multiple operations. Same-grid agreement alone misses this shift. Neither engine lost target mass under REMOVE in these runs.
+
 ### Correctness controls
 
 - All 6,000 event fingerprints and presolve report digests matched P3 for central 1 ms, central 100 ms and fixed-delay 1 ms. Each event comparison covers all logical timestamps, every integer count, total survival and both local losses.
