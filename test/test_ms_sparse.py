@@ -50,7 +50,7 @@ def packed() -> ms.DiscretePMF:
     return sparse._convolve(sparse, True)
 
 
-@pytest.mark.parametrize(("under", "over"), product(ms.UnderflowRule, ms.OverflowRule))
+@pytest.mark.parametrize(("under", "over"), tuple(product(ms.UnderflowRule, ms.OverflowRule)))
 def test_packed_clipping_in_gaps_and_on_atoms(under: ms.UnderflowRule, over: ms.OverflowRule) -> None:
     pmf = packed()
     times = pmf.values

@@ -46,7 +46,7 @@ def test_rounding_trims_only_exact_exterior_zeros() -> None:
     assert removed.pmf.counts() == [ms.UNIT - 4]
 
 
-@pytest.mark.parametrize(("under", "over"), product(ms.UnderflowRule, ms.OverflowRule))
+@pytest.mark.parametrize(("under", "over"), tuple(product(ms.UnderflowRule, ms.OverflowRule)))
 def test_dense_clipping_matches_explicit_sparse_grid(under: ms.UnderflowRule, over: ms.OverflowRule) -> None:
     # The sparse version includes every logical tick on a finer grid.
     counts = [0, 0, 4, 0, 0, 7, 1, 0, 0]

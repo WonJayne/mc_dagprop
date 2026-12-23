@@ -107,7 +107,7 @@ def test_one_quantum_and_exact_empirical_input() -> None:
     assert DiscretePMF([0], [1]).maximum(DiscretePMF([0], [1])).total_mass == 0
 
 
-@pytest.mark.parametrize(("low", "high"), product(UnderflowRule, OverflowRule))
+@pytest.mark.parametrize(("low", "high"), tuple(product(UnderflowRule, OverflowRule)))
 def test_clipping(low: UnderflowRule, high: OverflowRule) -> None:
     pmf = DiscretePMF([-5, 2, 5, 15], [1, 3, 6, 7], 1)
     result = pmf.clip(0, 10, low, high)

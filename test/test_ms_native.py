@@ -16,7 +16,7 @@ def check(got: ms.SimulatedEvent, expected: ms.SimulatedEvent) -> None:
     assert not got.pmf.stored_weights.flags.writeable
 
 
-@pytest.mark.parametrize(("low", "high"), product(ms.UnderflowRule, ms.OverflowRule))
+@pytest.mark.parametrize(("low", "high"), tuple(product(ms.UnderflowRule, ms.OverflowRule)))
 def test_all_clipping_rules(low: ms.UnderflowRule, high: ms.OverflowRule) -> None:
     rng = Random(84728)
     for iteration in range(80):
@@ -119,7 +119,11 @@ def test_shifted_law_crosses_tiles_after_partial_remove() -> None:
         [(i + 1, [(i, i)]) for i in range(3)],
     )
     model = ms.AnalyticPropagator.from_context(
-        graph, registry, step_ms=1, underflow_rule=ms.UnderflowRule.REMOVE, overflow_rule=ms.OverflowRule.REMOVE
+        graph,
+        registry,
+        step_ms=1,
+        underflow_rule=ms.UnderflowRule.REMOVE,
+        overflow_rule=ms.OverflowRule.REMOVE,
     )
     results = model.run()
     for got, expected in zip(results, model._run_reference(), strict=True):

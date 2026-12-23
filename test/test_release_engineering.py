@@ -107,7 +107,8 @@ def test_address_sanitizer_preloads_the_cpp_exception_runtime() -> None:
 
     asan_position = sanitizer_workflow.index("libasan.so")
     cpp_runtime_position = sanitizer_workflow.index("libstdc++.so.6")
-    assert asan_position < cpp_runtime_position
+    assert sanitizer_workflow.index("Run test suite under sanitizer") < asan_position < cpp_runtime_position
+    assert "GITHUB_ENV" not in sanitizer_workflow
 
 
 def test_readme_contains_executable_python_examples() -> None:
