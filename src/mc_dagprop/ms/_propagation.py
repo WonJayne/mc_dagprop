@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Self
@@ -13,6 +14,7 @@ from mc_dagprop.monte_carlo._core import _MillisecondSampler
 
 from ._model import DelayFamilyRegistry, Predecessors, PropagationContext
 from ._pmf import UNIT, DiscretePMF, SimulatedEvent, grid, integer, time_ms
+from ._presolve import PresolveReport, StochasticDiamondError, StochasticDiamondWarning, diamond_message, presolve
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -57,6 +59,8 @@ class AnalyticPropagator:
     _plan: _Plan
     underflow_rule: UnderflowRule
     overflow_rule: OverflowRule
+    presolve_report: PresolveReport
+    _incoming: tuple[Predecessors, ...]
 
     @classmethod
     def from_context(
@@ -68,10 +72,27 @@ class AnalyticPropagator:
         quantization: ContinuousQuantization = "floor",
         underflow_rule: UnderflowRule = UnderflowRule.TRUNCATE,
         overflow_rule: OverflowRule = OverflowRule.TRUNCATE,
+        reduce_transitive: bool = True,
+        allow_stochastic_diamonds: bool = False,
     ) -> Self:
+        """Reduce provably dominated deterministic arcs before testing independence.
+
+        Reject shared stochastic ancestry by default. Opting in warns once
+        at construction. The report and all event IDs use the original DAG.
+        """
         if not isinstance(underflow_rule, UnderflowRule) or not isinstance(overflow_rule, OverflowRule):
             raise TypeError("invalid clipping rule")
-        return cls(_Plan(context, registry, step_ms, quantization), underflow_rule, overflow_rule)
+        if not isinstance(reduce_transitive, bool) or not isinstance(allow_stochastic_diamonds, bool):
+            raise TypeError("reduction and diamond policies must be booleans")
+        plan = _Plan(context, registry, step_ms, quantization)
+        incoming, report = presolve(
+            context, plan.incoming, plan.increments, underflow_rule, overflow_rule, reduce_transitive
+        )
+        if report.diamonds:
+            if not allow_stochastic_diamonds:
+                raise StochasticDiamondError(report)
+            warnings.warn(diamond_message(report), StochasticDiamondWarning, stacklevel=2)
+        return cls(plan, underflow_rule, overflow_rule, report, incoming)
 
     def run(self) -> tuple[SimulatedEvent, ...]:
         plan = self._plan
@@ -79,7 +100,7 @@ class AnalyticPropagator:
         for i in plan.context.order:
             timestamp = plan.context.events[i].timestamp
             merged: DiscretePMF | None = None
-            for source, edge in plan.incoming[i]:
+            for source, edge in self._incoming[i]:
                 branch = results[source].pmf.convolve(plan.increments[edge])
                 merged = branch if merged is None else merged.maximum(branch)
             if merged is None:
@@ -89,22 +110,16 @@ class AnalyticPropagator:
 
     def validate_equivalence_domain(self) -> None:
         """Check independence and nonbinding bounds on the represented support, even below one product quantum."""
-        ancestry: dict[int, set[int]] = {}
+        if self.presolve_report.diamonds:
+            raise StochasticDiamondError(self.presolve_report)
         ranges: dict[int, tuple[int, int]] = {}
         for i in self._plan.context.order:
-            sources: set[int] = set()
             bounds: list[tuple[int, int]] = []
-            for src, edge in self._plan.incoming[i]:
-                if sources.intersection(ancestry[src]):
-                    raise EquivalenceDomainError("shared stochastic ancestry")
-                sources.update(ancestry[src])
+            for src, edge in self._incoming[i]:
                 pmf = self._plan.increments[edge]
                 positive = [t for t, w in zip(pmf.values, pmf.counts(), strict=True) if w]
-                if len(positive) > 1:
-                    sources.add(edge)
                 low, high = ranges[src]
                 bounds.append((time_ms(low + positive[0]), time_ms(high + positive[-1])))
-            ancestry[i] = sources
             ts = self._plan.context.events[i].timestamp
             earliest = max((a for a, _ in bounds), default=ts.earliest)
             latest = max((b for _, b in bounds), default=ts.earliest)

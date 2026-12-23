@@ -4,6 +4,7 @@ from mc_dagprop.analytic import OverflowRule, UnderflowRule
 
 from ._model import HOUR_MS, Activity, DelayFamilyRegistry, Event, EventTimestamp, PropagationContext, from_seconds
 from ._pmf import UNIT, DiscretePMF, SimulatedEvent
+from ._presolve import PresolveReport, StochasticDiamond, StochasticDiamondError, StochasticDiamondWarning
 from ._propagation import AnalyticPropagator, MonteCarloPropagator, SimResult
 
 __all__ = [
@@ -17,9 +18,13 @@ __all__ = [
     "EventTimestamp",
     "MonteCarloPropagator",
     "OverflowRule",
+    "PresolveReport",
     "PropagationContext",
     "SimResult",
     "SimulatedEvent",
+    "StochasticDiamond",
+    "StochasticDiamondError",
+    "StochasticDiamondWarning",
     "UnderflowRule",
     "from_seconds",
 ]

@@ -111,6 +111,10 @@ def test_explicit_shared_ancestry_check() -> None:
     )
     registry = ms.DelayFamilyRegistry()
     registry.add_empirical(1, [0, 1], [1, 1])
-    model = ms.AnalyticPropagator.from_context(context, registry, step_ms=1)
+    with pytest.raises(ms.StochasticDiamondError) as exc:
+        ms.AnalyticPropagator.from_context(context, registry, step_ms=1)
+    assert exc.value.report.diamonds == (ms.StochasticDiamond(4, 0, (2, 3)),)
+    with pytest.warns(ms.StochasticDiamondWarning, match="event 4"):
+        model = ms.AnalyticPropagator.from_context(context, registry, step_ms=1, allow_stochastic_diamonds=True)
     with pytest.raises(EquivalenceDomainError, match="shared stochastic ancestry"):
         model.validate_equivalence_domain()
