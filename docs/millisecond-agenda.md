@@ -37,6 +37,17 @@ Work in order. Preserve the existing marginal independence assumption. Keep the 
 
 Both one-second profiles produced zero certified common additive prefixes. All flagged merges involved multiple shared exits and nested merges. The empirical case showed a reproducible survival deficit. Keep the increment 3 screen and require a positive generic use case before implementing a rewrite. See the [audit manual](diamond-diagnostics.md) for the attribution convention, failure modes and reference-only alternatives.
 
+## Profiling after consolidation
+
+1. Freeze the two presolve passes, original activity indices, warning policy and supported comparison domain. Keep the empirical graph and profiles unchanged.
+2. Profile construction, presolve, propagation kernels, stored and positive support, and peak working set separately at 1,000, 250, 100 and 1 ms. Retain the 120 s and 2 GB comparison limits.
+3. Target measured costs in the generic library. Require exact positive integer bucket counts, totals and local losses against the baseline and a separate reference before accepting performance gains.
+4. Recheck the frozen case and document completed cells, partial runs, runtime and memory alongside the remaining limitations.
+
+### Profiling outcome
+
+Against baseline `73b4039`, the frozen empirical 1 ms trace stored 37.19 million bins across just 1,071 completed events. Only 7.81 million carried positive mass. The revised run stored 22.72 million bins for all 2,000 events and matched the integer reference on all four grids. The 1 ms median of three public propagation runs was 4.20 s at 424 MB peak working set on Windows x64 CPython 3.12.5. The baseline exceeded 2 GB before completion. Construction was measured separately. The same 110 unresolved merges remain. These measurements cover the bounded empirical case, with explicit approximation enabled.
+
 ## Acceptance
 
 All changes stay on a work branch. Record test results, benchmark environment, outstanding constraints and follow-up decisions. No release or merge as part of this work.

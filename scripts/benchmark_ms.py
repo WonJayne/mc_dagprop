@@ -6,27 +6,47 @@ from time import perf_counter
 from mc_dagprop import ms
 
 
-def benchmark(step: int, events: int = 40, repeats: int = 3) -> None:
+def benchmark(step: int, events: int = 40, repeats: int = 3, *, empirical: bool = False) -> None:
+    """Time construction and propagation separately on a reproducible chain."""
     context = ms.PropagationContext(
         [ms.Event(str(i), ms.EventTimestamp.window(i * 60_000)) for i in range(events)],
         {(i, i + 1): ms.Activity(i, 60_000, 1) for i in range(events - 1)},
         [(i + 1, [(i, i)]) for i in range(events - 1)],
     )
     registry = ms.DelayFamilyRegistry()
-    registry.add_exponential(1, scale=0.1, max_scale=0.5)
+    if empirical:
+        registry.add_empirical(1, [0, 15_000, 30_000, 60_000, 120_000], [60, 18, 12, 7, 3])
+    else:
+        registry.add_exponential(1, scale=0.1, max_scale=0.5)
     start = perf_counter()
     model = ms.AnalyticPropagator.from_context(context, registry, step_ms=step, overflow_rule=ms.OverflowRule.REMOVE)
     build = perf_counter() - start
+    if repeats < 1:
+        raise ValueError("expected at least one repeat")
+    stored = 0
     durations = []
     for _ in range(repeats):
         start = perf_counter()
         result = model.run()
         durations.append(perf_counter() - start)
-        assert all(event.pmf.total_mass + event.overflow == ms.UNIT for event in result)
-    print(f"{step} ms | {events} events | build {build:.6f} s | median run {median(durations):.6f} s", flush=True)
+        surviving = ms.UNIT
+        stored = 0
+        for event in result:
+            surviving -= event.overflow
+            assert event.pmf.total_mass == surviving
+            stored += len(event.pmf.values)
+        del result
+    profile = "empirical" if empirical else "exponential"
+    print(
+        f"{profile} | {step} ms | {events} events | {stored} bins | build {build:.6f} s | "
+        f"median run {median(durations):.6f} s",
+        flush=True,
+    )
 
 
 if __name__ == "__main__":
     benchmark(1000)
     benchmark(250)
     benchmark(1, events=2)
+    for width in (1000, 250, 100, 1):
+        benchmark(width, events=200, empirical=True)

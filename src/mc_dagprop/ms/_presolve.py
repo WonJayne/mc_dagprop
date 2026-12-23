@@ -11,6 +11,8 @@ from mc_dagprop.frontend import EquivalenceDomainError
 from ._model import Predecessors, PropagationContext
 from ._pmf import MAX_TIME, DiscretePMF
 
+type SupportLimits = tuple[tuple[int, int], ...]
+
 
 class StochasticDiamondWarning(UserWarning):
     """A marginal maximum will combine branches with shared random inputs."""
@@ -68,7 +70,7 @@ def _reduce_merge(
     preds: Predecessors,
     order: tuple[int, ...],
     rank: dict[int, int],
-    limits: list[tuple[int, int]],
+    limits: SupportLimits,
     through: list[Predecessors],
     upper: list[int],
 ) -> Predecessors:
@@ -125,7 +127,7 @@ class _SupportAnalysis:
 
     context: PropagationContext
     increments: tuple[DiscretePMF, ...]
-    limits: list[tuple[int, int]]
+    limits: SupportLimits
     underflow: UnderflowRule
     overflow: OverflowRule
     use_bounds: bool
@@ -202,10 +204,11 @@ def presolve(
     overflow: OverflowRule,
     reduce_transitive: bool,
     use_support_bounds: bool,
-) -> tuple[tuple[Predecessors, ...], PresolveReport]:
+) -> tuple[tuple[Predecessors, ...], PresolveReport, SupportLimits]:
+    """Compile positive support once for reduction, independence and equivalence checks."""
     rank = {node: i for i, node in enumerate(context.order)}
     ranges = {law: _support(law) for law in dict.fromkeys(increments)}
-    limits = [ranges[law] for law in increments]
+    limits = tuple(ranges[law] for law in increments)
     kept = list(incoming)
     upper = [e.timestamp.earliest for e in context.events]
     through: list[Predecessors] = [() for _ in incoming]
@@ -256,4 +259,4 @@ def presolve(
         tuple(sorted(analysis.dominated)),
         tuple(sorted(analysis.absorbed)),
     )
-    return tuple(kept), report
+    return tuple(kept), report, limits

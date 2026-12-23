@@ -124,6 +124,14 @@ class MonteCarloPropagator:
 
 Simulator = MonteCarloPropagator
 
+def _ms_sparse_product(
+    tx: NDArray[np.int64],
+    a: NDArray[np.uint64],
+    ty: NDArray[np.int64],
+    b: NDArray[np.uint64],
+    maximum: bool,
+    compact: bool,
+) -> tuple[NDArray[np.int64], NDArray[np.uint64]]: ...
 def _ms_product(a: NDArray[np.uint64], b: NDArray[np.uint64], maximum: bool, offset: int) -> NDArray[np.uint64]: ...
 
 class _MillisecondSampler:

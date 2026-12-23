@@ -109,6 +109,12 @@ The [offline diagnostic](../scripts/diamond_diagnostics.py) classifies the reduc
 
 For an explicit approximation run, replay the sample with removal at each event. Compare the paired maximum with a product of those same empirical branch subdistributions. This isolates the local change from breaking the pairing. A reverse pass attributes the discrepancy at selected arrivals to merge effects, marginal sampling differences and arithmetic residuals. Adding local effects directly would double count propagated errors. See the [method, checks and limits](diamond-diagnostics.md).
 
+### Execution cost of empirical distributions
+
+Presolve runs once at analytical construction. Both passes and the equivalence check share the compiled positive-support limits. The plan checks whether removing zero-count endpoints could hide a later overflow. Runtime storage decisions cannot change the graph or relax its diamond policy.
+
+A five-atom increment can still produce a broad arrival distribution. Distinct minimum durations, releases and maxima combine many shifted supports. On a fine grid these shifts coincide less often. Retaining every zero-count time through successive products creates additional work even after the corresponding probability has rounded to zero. The [storage policy](milliseconds.md#sparse-execution-policy) uses native ordered products and compact intermediate supports. Clipping still reports local losses in integer counts. A faster evaluation leaves the dependence approximation unchanged.
+
 ## 9. Architecture decisions
 
 | Decision | Reason and consequence |
@@ -142,7 +148,7 @@ No production rewrite is enabled. The frozen case supplied no certified candidat
 | A grid or graph changes | Recompute certificates from the compiled positive support |
 | Comparing two engines | Use matching discrete laws, inspect the equivalence domain and replay relevant bounds before interpreting differences |
 
-The [presolve tests](../test/test_ms_presolve.py) exercise these contracts against small joint enumerations and path witnesses. The [kernel tests](../test/test_ms_kernels.py) check arithmetic, storage and sampling. Measure performance separately from correctness. Record the graph version, laws, projection, grid, bounds, seeds, construction and run times, resource limits and incomplete cells.
+The [presolve tests](../test/test_ms_presolve.py) exercise these contracts against small joint enumerations and path witnesses. The [kernel tests](../test/test_ms_kernels.py) check arithmetic, storage and sampling. The [sparse tests](../test/test_ms_sparse.py) check the native products against integer joint enumeration, including compact and direct execution, signed limits and loss policies. Measure performance separately from correctness. Record the graph version, laws, projection, grid, bounds, seeds, construction and run times, resource limits and incomplete cells.
 
 ## 11. Risks and technical debt
 

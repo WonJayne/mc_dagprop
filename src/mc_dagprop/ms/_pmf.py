@@ -13,11 +13,12 @@ import numpy.typing as npt
 
 from mc_dagprop._mass import allocate
 from mc_dagprop.analytic import OverflowRule, UnderflowRule
-from mc_dagprop.monte_carlo._core import _ms_product
+from mc_dagprop.monte_carlo._core import _ms_product, _ms_sparse_product
 
 UNIT = (1 << 64) - 1
 MAX_TIME = (1 << 63) - 1
 type Weights = npt.NDArray[np.uint64]
+type _Support = range | tuple[int, ...] | bytes
 
 
 def integer(value: int) -> int:
@@ -65,7 +66,7 @@ def relative_counts(masses: Iterable[int | float | Fraction]) -> list[int]:
 class DiscretePMF:
     """Immutable, sorted histogram. Counts may sum to less than UNIT after removal."""
 
-    values: range | tuple[int, ...]
+    _values: _Support
     weights: Weights
     step_ms: int
     total_mass: int
@@ -85,16 +86,21 @@ class DiscretePMF:
         counts = np.fromiter((bins[t] for t in support), dtype=np.uint64)
         compact = range(support[0], support[-1] + step, step)
         dense = support[-1] - support[0] == step * (len(support) - 1)
-        object.__setattr__(self, "values", compact if dense else support)
+        object.__setattr__(self, "_values", compact if dense else support)
         object.__setattr__(self, "weights", np.frombuffer(counts.tobytes(), dtype=np.uint64))
         object.__setattr__(self, "step_ms", step)
         object.__setattr__(self, "total_mass", total)
 
+    @property
+    def values(self) -> range | tuple[int, ...] | memoryview:
+        """Sorted integer ticks. Each packed view can be released independently."""
+        return memoryview(self._values).cast("q") if isinstance(self._values, bytes) else self._values
+
     @classmethod
-    def _canonical(cls, support: range | tuple[int, ...], weights: Weights, step: int, total: int) -> DiscretePMF:
+    def _canonical(cls, support: _Support, weights: Weights, step: int, total: int) -> DiscretePMF:
         """Use only for internal operations on validated, immutable buffers."""
         result = object.__new__(cls)
-        object.__setattr__(result, "values", support)
+        object.__setattr__(result, "_values", support)
         object.__setattr__(result, "weights", weights)
         object.__setattr__(result, "step_ms", step)
         object.__setattr__(result, "total_mass", total)
@@ -144,11 +150,13 @@ class DiscretePMF:
         delta = time_ms(delta_ms, self.step_ms)
         origin = time_ms(self.values[0] + delta)
         end = time_ms(self.values[-1] + delta)
-        support = (
-            range(origin, end + self.step_ms, self.step_ms)
-            if isinstance(self.values, range)
-            else tuple(t + delta for t in self.values)
-        )
+        support: _Support
+        if isinstance(self._values, range):
+            support = range(origin, end + self.step_ms, self.step_ms)
+        elif isinstance(self._values, bytes):
+            support = (self._times() + delta).tobytes()
+        else:
+            support = tuple(t + delta for t in self._values)
         return self._canonical(support, self.weights, self.step_ms, self.total_mass)
 
     def _dense_product(self, other: DiscretePMF, origin: int, maximum: bool, offset: int = 0) -> DiscretePMF:
@@ -157,12 +165,35 @@ class DiscretePMF:
         support = range(origin, origin + len(counts) * self.step_ms, self.step_ms)
         return self._canonical(support, np.frombuffer(counts.tobytes(), dtype=np.uint64), self.step_ms, total)
 
-    def _product(self, other: DiscretePMF, bins: dict[int, int]) -> DiscretePMF:
-        target = (self.total_mass * other.total_mass + UNIT // 2) // UNIT
-        support = sorted(bins)
-        return DiscretePMF(support, allocate([bins[t] for t in support], UNIT, target), self.step_ms)
+    def _times(self) -> npt.NDArray[np.int64]:
+        if isinstance(self.values, range):
+            # Generate offsets without materializing a list of Python integers.
+            ticks = np.arange(len(self.values), dtype=np.int64)
+            return ticks * self.step_ms + self.values.start
+        return np.asarray(self.values, dtype=np.int64)
+
+    def _sparse_product(self, other: DiscretePMF, maximum: bool, compact: bool) -> DiscretePMF:
+        times, counts = _ms_sparse_product(self._times(), self.weights, other._times(), other.weights, maximum, compact)
+        first, last = int(times[0]), int(times[-1])
+        span = (last - first) // self.step_ms + 1
+        support: _Support
+        # One uint64 per dense tick versus one int64 and one uint64 per atom.
+        if span == len(times) or (compact and span <= 2 * len(times) and last - first <= MAX_TIME):
+            support = range(first, last + self.step_ms, self.step_ms)
+            if span != len(times):
+                dense = np.zeros(span, dtype=np.uint64)
+                dense[(times - first) // self.step_ms] = counts
+                counts = dense
+        else:
+            support = times.tobytes() if compact else tuple(times.tolist())
+        total = (self.total_mass * other.total_mass + UNIT // 2) // UNIT
+        return self._canonical(support, np.frombuffer(counts.tobytes(), dtype=np.uint64), self.step_ms, total)
 
     def convolve(self, other: DiscretePMF) -> DiscretePMF:
+        """Add independent times, retaining structural zeros in the returned support."""
+        return self._convolve(other, compact=False)
+
+    def _convolve(self, other: DiscretePMF, compact: bool) -> DiscretePMF:
         if self.step_ms != other.step_ms:
             raise ValueError("different grids")
         if len(self.values) == 1 and self.total_mass == UNIT:
@@ -173,14 +204,34 @@ class DiscretePMF:
             origin = time_ms(self.values[0] + other.values[0])
             _ = time_ms(self.values[-1] + other.values[-1])
             return self._dense_product(other, origin, False)
-        bins: dict[int, int] = {}
-        right = tuple(zip(other.values, other.counts(), strict=True))
-        for x, a in zip(self.values, self.counts(), strict=True):
-            for y, b in right:
-                bins[x + y] = bins.get(x + y, 0) + a * b
-        return self._product(other, bins)
+        if compact:
+            # Convolving a dense parent with a short, gapped law is a sum
+            # of shifted vectors. The dense kernel skips empty shifts. Only
+            # pad the short law when it fits within the existing dense span.
+            dense, sparse = (self, other) if isinstance(self.values, range) else (other, self)
+            if isinstance(dense.values, range):
+                start = sparse.values[0]
+                width = (sparse.values[-1] - start) // self.step_ms + 1
+                if width <= len(dense.values) and sparse.values[-1] - start <= MAX_TIME:
+                    origin = time_ms(dense.values[0] + start)
+                    _ = time_ms(dense.values[-1] + sparse.values[-1])
+                    counts = np.zeros(width, dtype=np.uint64)
+                    counts[(sparse._times() - start) // self.step_ms] = sparse.weights
+                    counts.flags.writeable = False
+                    padded = self._canonical(
+                        range(start, start + width * self.step_ms, self.step_ms),
+                        counts,
+                        self.step_ms,
+                        sparse.total_mass,
+                    )
+                    return padded._dense_product(dense, origin, False)
+        return self._sparse_product(other, False, compact)
 
     def maximum(self, other: DiscretePMF) -> DiscretePMF:
+        """Combine independent marginals, retaining the union of input supports."""
+        return self._maximum(other, compact=False)
+
+    def _maximum(self, other: DiscretePMF, compact: bool) -> DiscretePMF:
         if self.step_ms != other.step_ms:
             raise ValueError("different grids")
         if isinstance(self.values, range) and isinstance(other.values, range):
@@ -188,16 +239,7 @@ class DiscretePMF:
             offset = (second.values[0] - first.values[0]) // self.step_ms
             if offset <= len(first.values):
                 return first._dense_product(second, first.values[0], True, offset)
-        x = dict(zip(self.values, self.counts(), strict=True))
-        y = dict(zip(other.values, other.counts(), strict=True))
-        left = right = 0
-        bins: dict[int, int] = {}
-        for t in sorted(x.keys() | y.keys()):
-            a, b = x.get(t, 0), y.get(t, 0)
-            right += b
-            bins[t] = a * right + b * left
-            left += a
-        return self._product(other, bins)
+        return self._sparse_product(other, True, compact)
 
     def conditional_convolve_sum_le(self, other: DiscretePMF, threshold_ms: int) -> DiscretePMF:
         if self.step_ms != other.step_ms:
@@ -224,30 +266,46 @@ class DiscretePMF:
             raise TypeError("invalid clipping rule")
         if self.total_mass and lower <= self.values[0] and self.values[-1] <= upper:
             return SimulatedEvent(self)
-        if isinstance(self.values, range):
-            i, j = bisect_left(self.values, lower), bisect_right(self.values, upper)
-            low = int(self.weights[:i].sum(dtype=np.uint64))
-            high = int(self.weights[j:].sum(dtype=np.uint64))
-            if (
-                i < j
-                and self.total_mass > low + high
-                and underflow_rule is not UnderflowRule.REDISTRIBUTE
-                and overflow_rule is not OverflowRule.REDISTRIBUTE
-            ):
-                inside = self.weights[i:j].copy()
-                if underflow_rule is UnderflowRule.TRUNCATE:
-                    inside[0] = int(inside[0]) + low
-                    low = 0
-                if overflow_rule is OverflowRule.TRUNCATE:
-                    inside[-1] = int(inside[-1]) + high
-                    high = 0
-                pmf = self._canonical(
-                    self.values[i:j],
-                    np.frombuffer(inside.tobytes(), dtype=np.uint64),
-                    self.step_ms,
-                    self.total_mass - low - high,
-                )
-                return SimulatedEvent(pmf, low, high)
+        i, j = bisect_left(self.values, lower), bisect_right(self.values, upper)
+        low = int(self.weights[:i].sum(dtype=np.uint64))
+        high = int(self.weights[j:].sum(dtype=np.uint64))
+        if (
+            i < j
+            and self.total_mass > low + high
+            and underflow_rule is not UnderflowRule.REDISTRIBUTE
+            and overflow_rule is not OverflowRule.REDISTRIBUTE
+        ):
+            # A sparse cutoff can fall in a gap. Only TRUNCATE creates a
+            # new atom there, and only when there is actual mass to move.
+            window = self.values[i:j]
+            add_low = low if underflow_rule is UnderflowRule.TRUNCATE else 0
+            add_high = high if overflow_rule is OverflowRule.TRUNCATE else 0
+            prepend = int(add_low > 0 and window[0] > lower)
+            append = int(add_high > 0 and window[-1] < upper)
+            support: _Support
+            if isinstance(window, memoryview):
+                support = window.tobytes()
+                if prepend:
+                    support = np.int64(lower).tobytes() + support
+                if append:
+                    support += np.int64(upper).tobytes()
+            elif isinstance(window, tuple):
+                support = ((lower,) if prepend else ()) + window + ((upper,) if append else ())
+            else:
+                support = window
+            inside = np.zeros(len(window) + prepend + append, dtype=np.uint64)
+            inside[prepend : prepend + j - i] = self.weights[i:j]
+            inside[0] = int(inside[0]) + add_low
+            inside[-1] = int(inside[-1]) + add_high
+            low -= add_low
+            high -= add_high
+            pmf = self._canonical(
+                support,
+                np.frombuffer(inside.tobytes(), dtype=np.uint64),
+                self.step_ms,
+                self.total_mass - low - high,
+            )
+            return SimulatedEvent(pmf, low, high)
         kept: dict[int, int] = {}
         low = high = 0
         for t, weight in zip(self.values, self.counts(), strict=True):
@@ -273,11 +331,11 @@ class DiscretePMF:
                 kept[upper] = kept.get(upper, 0) + high - above
             if not kept:
                 kept[lower] = 0
-        support = sorted(kept)
-        counts = [kept[t] for t in support]
+        retained = sorted(kept)
+        counts = [kept[t] for t in retained]
         if base and base != target:
             counts = allocate([n * target for n in counts], base, target)
-        pmf = DiscretePMF(support, counts, self.step_ms)
+        pmf = DiscretePMF(retained, counts, self.step_ms)
         if pmf.total_mass != target:
             raise ArithmeticError("clipping mass mismatch")
         return SimulatedEvent(pmf, below, above)

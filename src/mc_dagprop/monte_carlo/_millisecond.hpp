@@ -64,16 +64,34 @@ inline Count total(const Array &a) {
     return sum;
 }
 
+inline Array round_bins(std::vector<Wide> &bins, Wide mass) {
+    auto [whole, fraction] = mass.divide();
+    Count target = whole + (fraction > unit/2);
+    std::size_t size = bins.size();
+    Array output(size);
+    auto *counts = output.mutable_data();
+    for (std::size_t i=0; i<size; ++i) {
+        auto [count, rem] = bins[i].divide();
+        counts[i] = count;
+        target -= count;
+        bins[i] = {rem, i};
+    }
+    if (target > size) throw std::logic_error("integer rounding invariant failed");
+    if (target) {
+        std::nth_element(bins.begin(), bins.begin()+target, bins.end(), [](Wide a, Wide b) {
+            return a.lo == b.lo ? a.hi < b.hi : a.lo > b.lo;
+        });
+        for (std::size_t i=0; i<target; ++i) ++counts[bins[i].hi];
+    }
+    return output;
+}
+
 inline Array product(const Array &a, const Array &b, bool maximum, std::size_t offset) {
     Wide mass;
     mass.add_product(total(a), total(b));
-    auto [whole, fraction] = mass.divide();
-    Count target = whole + (fraction > unit/2);
     std::size_t n = a.size(), m = b.size();
     if (offset > n || (!maximum && offset)) throw std::invalid_argument("invalid overlap");
     std::size_t size = maximum ? std::max(n, m+offset) : n+m-1;
-    Array output(size);
-    auto *counts = output.mutable_data();
     const auto *x = a.data(), *y = b.data();
     std::vector<Wide> bins(size);
     if (maximum) {
@@ -94,25 +112,114 @@ inline Array product(const Array &a, const Array &b, bool maximum, std::size_t o
                 bins[i+j].add_product(x[i], y[j]);
         }
     }
-    for (std::size_t i=0; i<size; ++i) {
-        auto [count, rem] = bins[i].divide();
-        counts[i] = count;
-        target -= count;
-        bins[i] = {rem, i};
-    }
-    if (target > size) throw std::logic_error("integer rounding invariant failed");
-    if (target) {
-        std::nth_element(bins.begin(), bins.begin()+target, bins.end(), [](Wide a, Wide b) {
-            return a.lo == b.lo ? a.hi < b.hi : a.lo > b.lo;
-        });
-        for (std::size_t i=0; i<target; ++i) ++counts[bins[i].hi];
-    }
-    return output;
+    return round_bins(bins, mass);
 }
 
 using Incoming = std::vector<std::vector<std::pair<std::size_t,std::size_t>>>;
 using Times = std::vector<Time>;
 using Sample = std::tuple<Times, Times, std::vector<int>>;
+
+using TimeArray = py::array_t<Time, py::array::c_style>;
+
+inline const Time* checked_times(const TimeArray &times, const Array &weights) {
+    if (times.ndim() != 1 || times.size() != weights.size() ||
+        reinterpret_cast<std::uintptr_t>(times.data()) % alignof(Time))
+        throw std::invalid_argument("expected one time per count");
+    const auto *p = times.data();
+    for (py::ssize_t i = 1; i < times.size(); ++i)
+        if (p[i] <= p[i-1]) throw std::invalid_argument("times must increase strictly");
+    return p;
+}
+
+inline Time checked_sum(Time a, Time b) {
+    if ((b > 0 && a > std::numeric_limits<Time>::max() - b) ||
+        (b < 0 && a < std::numeric_limits<Time>::min() - b))
+        throw std::overflow_error("millisecond time outside signed 64-bit range");
+    return a + b;
+}
+
+// The two input supports are sorted. Merge their union for maximum or
+// merge one shifted copy of the longer support per atom of the shorter law.
+inline std::pair<TimeArray, Array> sparse_product(
+    const TimeArray &tx, const Array &a, const TimeArray &ty, const Array &b,
+    bool maximum, bool compact) {
+    Wide mass;
+    mass.add_product(total(a), total(b));
+    const auto *u = checked_times(tx, a), *v = checked_times(ty, b);
+    const auto *x = a.data(), *y = b.data();
+    std::size_t n = a.size(), m = b.size();
+    Times times;
+    std::vector<Wide> bins;
+    times.reserve(n + m);
+    bins.reserve(n + m);
+    if (maximum) {
+        Count left = 0, right = 0;
+        std::size_t i = 0, j = 0;
+        while (i < n || j < m) {
+            Time t = j == m || (i < n && u[i] < v[j]) ? u[i] : v[j];
+            Count p = i < n && u[i] == t ? x[i++] : 0;
+            Count q = j < m && v[j] == t ? y[j++] : 0;
+            right += q;
+            Wide value;
+            value.add_product(p, right);
+            value.add_product(q, left);
+            left += p;
+            times.push_back(t);
+            bins.push_back(value);
+        }
+    } else {
+        // Check both extrema even if their counts are zero.
+        checked_sum(u[0], v[0]);
+        checked_sum(u[n-1], v[m-1]);
+        if (n > m) {
+            std::swap(n,m);
+            std::swap(x,y);
+            std::swap(u,v);
+        }
+        struct Cursor { Time time; std::size_t i, j; };
+        auto later = [](const Cursor &a, const Cursor &b) { return a.time > b.time; };
+        std::vector<Cursor> queue;
+        queue.reserve(n);
+        for (std::size_t i=0; i<n; ++i)
+            if (!compact || x[i]) queue.push_back({u[i]+v[0], i, 0});
+        std::make_heap(queue.begin(), queue.end(), later);
+        while (!queue.empty()) {
+            std::pop_heap(queue.begin(), queue.end(), later);
+            Cursor c = queue.back();
+            queue.pop_back();
+            if (times.empty() || times.back() != c.time) {
+                times.push_back(c.time);
+                bins.emplace_back();
+            }
+            bins.back().add_product(x[c.i], y[c.j]);
+            if (++c.j < m) {
+                c.time = u[c.i] + v[c.j];
+                queue.push_back(c);
+                std::push_heap(queue.begin(), queue.end(), later);
+            }
+        }
+    }
+    Array counts = round_bins(bins, mass);
+    if (compact) {
+        // Remove only exact zeros AFTER all products and largest remainders.
+        auto *p = counts.mutable_data();
+        std::size_t kept = 0;
+        for (std::size_t i=0; i<times.size(); ++i) {
+            if (!p[i]) continue;
+            times[kept] = times[i];
+            p[kept++] = p[i];
+        }
+        if (!kept) {
+            times.assign(1, maximum ? std::max(u[0], v[0]) : u[0]+v[0]);
+            counts = Array(1);
+            counts.mutable_data()[0] = 0;
+        } else if (kept < times.size()) {
+            times.resize(kept);
+            counts.resize({static_cast<py::ssize_t>(kept)});
+        }
+    }
+    return {TimeArray(times.size(), times.data()), counts};
+}
 
 struct Law {
     Time origin, step;
@@ -186,6 +293,7 @@ public:
 
 inline void bind(py::module_ &m) {
     m.def("_ms_product", &product);
+    m.def("_ms_sparse_product", &sparse_product);
     py::class_<Sampler>(m,"_MillisecondSampler")
         .def(py::init<Times,std::vector<std::size_t>,Incoming,std::vector<std::size_t>,const std::vector<Sampler::Input>&>())
         .def("run", &Sampler::run, py::call_guard<py::gil_scoped_release>())

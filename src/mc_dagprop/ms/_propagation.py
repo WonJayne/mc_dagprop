@@ -13,8 +13,15 @@ from mc_dagprop.frontend import EquivalenceDomainError
 from mc_dagprop.monte_carlo._core import _MillisecondSampler
 
 from ._model import DelayFamilyRegistry, Predecessors, PropagationContext
-from ._pmf import UNIT, DiscretePMF, SimulatedEvent, grid, integer, time_ms
-from ._presolve import PresolveReport, StochasticDiamondError, StochasticDiamondWarning, diamond_message, presolve
+from ._pmf import MAX_TIME, UNIT, DiscretePMF, SimulatedEvent, grid, integer, time_ms
+from ._presolve import (
+    PresolveReport,
+    StochasticDiamondError,
+    StochasticDiamondWarning,
+    SupportLimits,
+    diamond_message,
+    presolve,
+)
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -61,6 +68,8 @@ class AnalyticPropagator:
     overflow_rule: OverflowRule
     presolve_report: PresolveReport
     _incoming: tuple[Predecessors, ...]
+    _limits: SupportLimits
+    _compact: bool
 
     @classmethod
     def from_context(
@@ -88,7 +97,7 @@ class AnalyticPropagator:
         ):
             raise TypeError("reduction and diamond policies must be booleans")
         plan = _Plan(context, registry, step_ms, quantization)
-        incoming, report = presolve(
+        incoming, report, limits = presolve(
             context,
             plan.incoming,
             plan.increments,
@@ -101,17 +110,25 @@ class AnalyticPropagator:
             if not allow_stochastic_diamonds:
                 raise StochasticDiamondError(report)
             warnings.warn(diamond_message(report), StochasticDiamondWarning, stacklevel=2)
-        return cls(plan, underflow_rule, overflow_rule, report, incoming)
+        # Dropping structural zero endpoints must never mask checked
+        # overflow downstream. Increments are nonnegative by construction.
+        compact = all(
+            plan.context.events[s].timestamp.latest + plan.increments[e].values[-1] <= MAX_TIME
+            for preds in incoming
+            for s, e in preds
+        )
+        return cls(plan, underflow_rule, overflow_rule, report, incoming, limits, compact)
 
     def run(self) -> tuple[SimulatedEvent, ...]:
         plan = self._plan
+        compact = self._compact
         results: dict[int, SimulatedEvent] = {}
         for i in plan.context.order:
             timestamp = plan.context.events[i].timestamp
             merged: DiscretePMF | None = None
             for source, edge in self._incoming[i]:
-                branch = results[source].pmf.convolve(plan.increments[edge])
-                merged = branch if merged is None else merged.maximum(branch)
+                branch = results[source].pmf._convolve(plan.increments[edge], compact)
+                merged = branch if merged is None else merged._maximum(branch, compact)
             if merged is None:
                 merged = DiscretePMF.delta(timestamp.earliest, plan.step_ms)
             results[i] = merged.clip(timestamp.earliest, timestamp.latest, self.underflow_rule, self.overflow_rule)
@@ -125,10 +142,9 @@ class AnalyticPropagator:
         for i in self._plan.context.order:
             bounds: list[tuple[int, int]] = []
             for src, edge in self._plan.incoming[i]:
-                pmf = self._plan.increments[edge]
-                positive = [t for t, w in zip(pmf.values, pmf.counts(), strict=True) if w]
+                first, last = self._limits[edge]
                 low, high = ranges[src]
-                bounds.append((time_ms(low + positive[0]), time_ms(high + positive[-1])))
+                bounds.append((time_ms(low + first), time_ms(high + last)))
             ts = self._plan.context.events[i].timestamp
             earliest = max((a for a, _ in bounds), default=ts.earliest)
             latest = max((b for _, b in bounds), default=ts.earliest)
